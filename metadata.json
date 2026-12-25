@@ -1,0 +1,6 @@
+{
+  "name": "شیرینی‌یار — مدیریت کارگاه شیرینی‌پزی",
+  "description": "سامانه جامع مدیریت کارگاه شیرینی‌پزی، سفارش‌ها، تولید، بهای تمام‌شده، قیمت‌گذاری و سودآوری",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

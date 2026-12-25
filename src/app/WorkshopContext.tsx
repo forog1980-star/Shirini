@@ -1,0 +1,356 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  AuditLogEntry,
+  CostPreset,
+  CurrencyDisplay,
+  Customer,
+  Material,
+  MaterialPurchase,
+  Order,
+  Payment,
+  Product,
+  Recipe,
+  WorkshopExpense,
+  WorkshopSettings,
+  WorkspaceMode,
+} from '../types/domain.ts';
+import { WorkshopRepository, createDefaultSettings } from '../data/repositories/workshopRepository.ts';
+import { ensureDemoDataSeeded } from '../models/seedDemoData.ts';
+import { hashPassword, verifyPassword } from '../services/authService.ts';
+
+export type ModuleId =
+  | 'dashboard'
+  | 'orders'
+  | 'customers'
+  | 'products'
+  | 'materials'
+  | 'purchases'
+  | 'costing'
+  | 'pricing'
+  | 'expenses'
+  | 'payments'
+  | 'reports'
+  | 'settings'
+  | 'about';
+
+interface ToastMessage {
+  id: string;
+  text: string;
+  tone: 'success' | 'error' | 'info';
+}
+
+interface WorkshopContextValue {
+  mode: WorkspaceMode;
+  switchMode: (nextMode: WorkspaceMode) => Promise<void>;
+  activeModule: ModuleId;
+  setActiveModule: (m: ModuleId) => void;
+  canGoBack: boolean;
+  goBack: () => void;
+  repo: WorkshopRepository;
+  loading: boolean;
+  isAuthenticated: boolean;
+  hasPasswordConfigured: boolean;
+  login: (password: string) => Promise<boolean>;
+  setupAdminPassword: (password: string, workshopName?: string) => Promise<void>;
+  enterDemoSession: () => Promise<void>;
+  logout: () => void;
+  settings: WorkshopSettings;
+  customers: Customer[];
+  materials: Material[];
+  purchases: MaterialPurchase[];
+  products: Product[];
+  recipes: Recipe[];
+  orders: Order[];
+  payments: Payment[];
+  expenses: WorkshopExpense[];
+  costPresets: CostPreset[];
+  auditLogs: AuditLogEntry[];
+  refresh: () => Promise<void>;
+  toggleCurrencyDisplay: () => Promise<void>;
+  notify: (text: string, tone?: ToastMessage['tone']) => void;
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+}
+
+const WorkshopContext = createContext<WorkshopContextValue | null>(null);
+
+export const MODE_STORAGE_KEY = 'shiriniyar_workspace_mode';
+export const SESSION_AUTH_KEY = 'shiriniyar_session_unlocked';
+export const REAL_SESSION_AUTH_KEY = 'shiriniyar_real_unlocked';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export function readInitialWorkspaceState(
+  local: StorageLike,
+  session: StorageLike
+): { mode: WorkspaceMode; isAuthenticated: boolean } {
+  const savedMode = local.getItem(MODE_STORAGE_KEY);
+  const mode = savedMode === WorkspaceMode.DEMO ? WorkspaceMode.DEMO : WorkspaceMode.REAL;
+  const isAuthenticated =
+    mode === WorkspaceMode.DEMO
+      ? session.getItem(SESSION_AUTH_KEY) === '1'
+      : session.getItem(REAL_SESSION_AUTH_KEY) === '1';
+  return { mode, isAuthenticated };
+}
+
+export function transitionWorkspaceModeStorage(
+  nextMode: WorkspaceMode,
+  local: StorageLike,
+  session: StorageLike
+): { shouldLock: boolean } {
+  local.setItem(MODE_STORAGE_KEY, nextMode);
+  if (nextMode === WorkspaceMode.DEMO) {
+    // Switching to DEMO always revokes REAL session authorization without touching stored data
+    session.removeItem(REAL_SESSION_AUTH_KEY);
+    return { shouldLock: false };
+  }
+  const hasRealSession = session.getItem(REAL_SESSION_AUTH_KEY) === '1';
+  if (!hasRealSession) {
+    session.removeItem(SESSION_AUTH_KEY);
+    return { shouldLock: true };
+  }
+  return { shouldLock: false };
+}
+
+export function transitionEnterDemoStorage(local: StorageLike, session: StorageLike): void {
+  local.setItem(MODE_STORAGE_KEY, WorkspaceMode.DEMO);
+  session.removeItem(REAL_SESSION_AUTH_KEY);
+  session.setItem(SESSION_AUTH_KEY, '1');
+}
+
+export function transitionLogoutStorage(session: StorageLike): void {
+  session.removeItem(SESSION_AUTH_KEY);
+  session.removeItem(REAL_SESSION_AUTH_KEY);
+}
+
+export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [mode, setMode] = useState<WorkspaceMode>(
+    () => readInitialWorkspaceState(localStorage, sessionStorage).mode
+  );
+
+  const [activeModule, setActiveModuleState] = useState<ModuleId>('dashboard');
+  const [moduleHistory, setModuleHistory] = useState<ModuleId[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const setActiveModule = useCallback((next: ModuleId) => {
+    setActiveModuleState((prev) => {
+      if (prev === next) return prev;
+      setModuleHistory((hist) => [...hist.slice(-19), prev]);
+      return next;
+    });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const canGoBack = moduleHistory.length > 0 || activeModule !== 'dashboard';
+
+  const goBack = useCallback(() => {
+    setModuleHistory((hist) => {
+      if (hist.length > 0) {
+        const prev = hist[hist.length - 1];
+        setActiveModuleState(prev);
+        return hist.slice(0, -1);
+      }
+      setActiveModuleState('dashboard');
+      return hist;
+    });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
+    () => readInitialWorkspaceState(localStorage, sessionStorage).isAuthenticated
+  );
+
+  const [settings, setSettings] = useState<WorkshopSettings>(createDefaultSettings);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [materials, setMaterials] = useState<Material[]>([]);
+  const [purchases, setPurchases] = useState<MaterialPurchase[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [expenses, setExpenses] = useState<WorkshopExpense[]>([]);
+  const [costPresets, setCostPresets] = useState<CostPreset[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const repo = useMemo(() => new WorkshopRepository(mode), [mode]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, text, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const loadWorkspaceData = useCallback(
+    async (targetMode: WorkspaceMode) => {
+      setLoading(true);
+      try {
+        if (targetMode === WorkspaceMode.DEMO) {
+          await ensureDemoDataSeeded();
+        }
+        const targetRepo = new WorkshopRepository(targetMode);
+        const all = await targetRepo.loadAll();
+        setSettings(all.settings);
+        setCustomers(all.customers);
+        setMaterials(all.materials);
+        setPurchases(all.purchases);
+        setProducts(all.products);
+        setRecipes(all.recipes);
+        setOrders(all.orders);
+        setPayments(all.payments);
+        setExpenses(all.expenses);
+        setCostPresets(all.costPresets);
+        setAuditLogs(all.auditLogs);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'خطا در بارگذاری اطلاعات کارگاه', 'error');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [notify]
+  );
+
+  useEffect(() => {
+    void loadWorkspaceData(mode);
+  }, [mode, loadWorkspaceData]);
+
+  const refresh = useCallback(async () => {
+    await loadWorkspaceData(mode);
+  }, [mode, loadWorkspaceData]);
+
+  const switchMode = useCallback(
+    async (nextMode: WorkspaceMode) => {
+      const { shouldLock } = transitionWorkspaceModeStorage(nextMode, localStorage, sessionStorage);
+      if (shouldLock) {
+        setIsAuthenticated(false);
+      }
+      setMode(nextMode);
+      notify(
+        nextMode === WorkspaceMode.DEMO
+          ? 'محیط آزمایشی با داده‌های نمونه قنادی فعال شد.'
+          : 'محیط واقعی کارگاه فعال شد (داده مستقل از محیط آزمایشی).',
+        'info'
+      );
+    },
+    [notify]
+  );
+
+  const hasPasswordConfigured = Boolean(settings.adminPasswordHash && settings.adminPasswordSalt);
+
+  const login = useCallback(
+    async (password: string): Promise<boolean> => {
+      if (!settings.adminPasswordHash || !settings.adminPasswordSalt) return false;
+      const ok = await verifyPassword(password, settings.adminPasswordHash, settings.adminPasswordSalt);
+      if (ok) {
+        sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+        if (mode === WorkspaceMode.REAL) {
+          sessionStorage.setItem(REAL_SESSION_AUTH_KEY, '1');
+        }
+        setIsAuthenticated(true);
+        await repo.logAudit('ADMIN_LOGIN', 'auth', 'admin', 'ورود مدیر کارگاه به سامانه');
+        await refresh();
+      }
+      return ok;
+    },
+    [settings.adminPasswordHash, settings.adminPasswordSalt, mode, repo, refresh]
+  );
+
+  const setupAdminPassword = useCallback(
+    async (password: string, workshopName?: string) => {
+      const { hash, salt } = await hashPassword(password);
+      const nextSettings: WorkshopSettings = {
+        ...settings,
+        workshopName: workshopName?.trim() || settings.workshopName,
+        adminPasswordHash: hash,
+        adminPasswordSalt: salt,
+      };
+      await repo.saveSettings(nextSettings);
+      sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+      if (mode === WorkspaceMode.REAL) {
+        sessionStorage.setItem(REAL_SESSION_AUTH_KEY, '1');
+      }
+      setIsAuthenticated(true);
+      await refresh();
+      notify('گذرواژه مدیر با موفقیت ثبت و سامانه فعال شد.');
+    },
+    [settings, mode, repo, refresh, notify]
+  );
+
+  const enterDemoSession = useCallback(async () => {
+    transitionEnterDemoStorage(localStorage, sessionStorage);
+    setIsAuthenticated(true);
+    if (mode === WorkspaceMode.DEMO) {
+      await loadWorkspaceData(WorkspaceMode.DEMO);
+    } else {
+      setMode(WorkspaceMode.DEMO);
+    }
+    notify('ورود به محیط آزمایشی شیرینی‌یار با داده‌های نمونه انجام شد.', 'info');
+  }, [mode, loadWorkspaceData, notify]);
+
+  const logout = useCallback(() => {
+    transitionLogoutStorage(sessionStorage);
+    setIsAuthenticated(false);
+    notify('سامانه قفل شد.', 'info');
+  }, [notify]);
+
+  const toggleCurrencyDisplay = useCallback(async () => {
+    const nextCurrency =
+      settings.currencyDisplay === CurrencyDisplay.TOMAN ? CurrencyDisplay.RIAL : CurrencyDisplay.TOMAN;
+    await repo.saveSettings({ ...settings, currencyDisplay: nextCurrency });
+    await refresh();
+  }, [settings, repo, refresh]);
+
+  const value: WorkshopContextValue = {
+    mode,
+    switchMode,
+    activeModule,
+    setActiveModule,
+    canGoBack,
+    goBack,
+    repo,
+    loading,
+    isAuthenticated,
+    hasPasswordConfigured,
+    login,
+    setupAdminPassword,
+    enterDemoSession,
+    logout,
+    settings,
+    customers,
+    materials,
+    purchases,
+    products,
+    recipes,
+    orders,
+    payments,
+    expenses,
+    costPresets,
+    auditLogs,
+    refresh,
+    toggleCurrencyDisplay,
+    notify,
+    toasts,
+    dismissToast,
+  };
+
+  return <WorkshopContext.Provider value={value}>{children}</WorkshopContext.Provider>;
+};
+
+export function useWorkshop(): WorkshopContextValue {
+  const ctx = useContext(WorkshopContext);
+  if (!ctx) throw new Error('useWorkshop must be used within WorkshopProvider');
+  return ctx;
+}
