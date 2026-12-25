@@ -627,10 +627,18 @@ export class WorkshopRepository {
     const data = await this.loadAll();
     const exportedAt = new Date().toISOString();
     const updatedSettings = { ...data.settings, lastBackupAt: exportedAt };
-    await idbPut(this.mode, 'settings', updatedSettings);
     const payloadData = { ...data, settings: updatedSettings };
     const checksum = computeChecksum(JSON.stringify(payloadData));
-    await this.logAudit('EXPORT_BACKUP', 'settings', updatedSettings.id, 'تهیه نسخه پشتیبان کامل');
+    await idbPut(this.mode, 'settings', {
+      ...updatedSettings,
+      lastBackupChecksum: checksum,
+    });
+    await this.logAudit(
+      'EXPORT_BACKUP',
+      'settings',
+      updatedSettings.id,
+      `تهیه نسخه پشتیبان کامل (کلید پشتیبانی: ${checksum})`
+    );
     return {
       schemaVersion: 1,
       app: 'SHIRINIYAR',

@@ -21,7 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { ModuleId, useWorkshop } from '../app/WorkshopContext.tsx';
-import { CurrencyDisplay, WorkspaceMode } from '../types/domain.ts';
+import { CurrencyDisplay, UserRole, WorkspaceMode } from '../types/domain.ts';
+import { USER_ROLE_LABELS_FA } from '../services/rbacService.ts';
 import {
   InstallShareButton,
   OfflineIndicator,
@@ -65,6 +66,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     toggleCurrencyDisplay,
     logout,
     hasPasswordConfigured,
+    activeUser,
+    canAccess,
     toasts,
     dismissToast,
   } = useWorkshop();
@@ -85,7 +88,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const visibleNavItems = NAV_ITEMS.filter((item) => canAccess(item.id));
   const currentNav = NAV_ITEMS.find((n) => n.id === activeModule) ?? NAV_ITEMS[0];
+  const isAdmin = activeUser?.role === UserRole.ADMIN;
 
   const handleSelect = (id: ModuleId) => {
     setActiveModule(id);
@@ -111,7 +116,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
             const isGuide = item.id === 'guide';
@@ -145,7 +150,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </nav>
 
         <div className="p-2.5 border-t border-[#EFE6D8] space-y-1.5">
-          {!demoPermanentlyEnded ? (
+          {activeUser && (
+            <div className="rounded-xs border border-[#EFE6D8] bg-[#FAF6F0] px-2.5 py-1.5 text-[11px] text-[#3D2417] flex items-center justify-between gap-1.5">
+              <span className="font-semibold truncate">{activeUser.fullName}</span>
+              <span className="text-[#B86B2B] shrink-0">{USER_ROLE_LABELS_FA[activeUser.role]}</span>
+            </div>
+          )}
+          {isAdmin && !demoPermanentlyEnded ? (
             <div className="rounded-xs bg-[#F3ECE1] p-1 grid grid-cols-2 gap-1 text-xs">
               <button
                 type="button"
@@ -170,11 +181,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 محیط آزمایشی
               </button>
             </div>
-          ) : (
+          ) : demoPermanentlyEnded ? (
             <div className="rounded-xs border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-medium text-emerald-900 text-center">
               محیط عملیاتی: داده واقعی کارگاه
             </div>
-          )}
+          ) : null}
           {hasPasswordConfigured && (
             <button
               type="button"
@@ -249,7 +260,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             NAV_ITEMS[1], // سفارش‌ها
             NAV_ITEMS[3], // محصولات
             NAV_ITEMS[4], // مواد اولیه
-          ].map((item) => {
+          ]
+            .filter((item) => canAccess(item.id))
+            .map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
             return (
@@ -293,7 +306,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeModule === item.id;
                 const isGuide = item.id === 'guide';

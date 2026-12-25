@@ -4,8 +4,11 @@ import {
   BookOpenCheck,
   CheckCircle2,
   Compass,
+  FileSpreadsheet,
+  KeyRound,
   Lightbulb,
   Search,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import type { ModuleId } from '../../app/WorkshopContext.tsx';
@@ -159,7 +162,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({ onNavigate }) => {
             }}
             className="rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs text-[#FFFDF9]"
           >
-            نمایش همه ۱۶ موضوع
+            نمایش همه {toPersianDigits(GUIDE_TOPICS.length)} موضوع
           </button>
         </div>
       ) : (
@@ -273,6 +276,117 @@ export const GuidePage: React.FC<GuidePageProps> = ({ onNavigate }) => {
           ))}
         </div>
       )}
+
+      {/* Final Summary Section (صفحه آخر راهنمای نرم‌افزار) */}
+      <section
+        id="guide-final-summary"
+        className="rounded-sm border border-[#C89B3C]/60 bg-[#FFFDF9] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE6D8]">
+          <div>
+            <div className="text-[11px] font-semibold text-[#B86B2B]">جمع‌بندی نهایی و صفحه آخر راهنما</div>
+            <h3 className="text-sm font-bold text-[#3D2417]">
+              مهم‌ترین بخش‌های تنظیمات، سطح دسترسی، صدور کلید پشتیبانی و گزارش‌ها
+            </h3>
+          </div>
+          <span className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold text-[#3D2417] tabular-nums">
+            شیرینی‌یار · نسخه ۱.۰.۰
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+          {/* 1. Settings & RBAC Summary */}
+          <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-3 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#3D2417]">
+                <ShieldCheck className="w-4 h-4 text-[#B86B2B] shrink-0" />
+                <span>۱. تنظیمات کارگاه و نقش کارمندان و صندوق‌داران</span>
+              </div>
+              <p className="text-[11px] text-[#4B3629] leading-relaxed">
+                در بخش «تنظیمات و پشتیبان» می‌توانید مشخصات فاکتور، واحد نمایش (تومان یا ریال)، روش محاسبه قیمت و گذرواژه مدیر را تعیین کنید و برای «صندوق‌دار» یا «کارمند کارگاه» نام کاربری مجزا با سطح دسترسی مشخص به هر ماژول بسازید. دسترسی به تنظیمات و پشتیبان‌گیری همیشه ویژه مدیر باقی می‌ماند.
+              </p>
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="inline-flex items-center justify-between gap-2 rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] hover:bg-[#EFE6D8] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417]"
+              >
+                <span>باز کردن تنظیمات و تعریف کاربران</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* 2. Backup & Checksum Key Issuance Summary */}
+          <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-3 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#3D2417]">
+                <KeyRound className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>۲. صدور کلید پشتیبانی (Checksum) و بازیابی اتمیک</span>
+              </div>
+              <p className="text-[11px] text-[#4B3629] leading-relaxed">
+                با زدن «صدور کلید و فایل پشتیبانی (Backup)»، کل اطلاعات کارگاه شامل مشتریان، سفارش‌ها، دستور ساخت‌ها و کاربران در فایل JSON ذخیره و «کلید یکتای Checksum» صادر می‌شود تا هنگام انتقال به دستگاه جدید یا بازیابی اتمیک، اصالت کامل داده‌ها تضمین شود.
+              </p>
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="inline-flex items-center justify-between gap-2 rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] hover:bg-[#EFE6D8] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417]"
+              >
+                <span>ورود به صدور کلید و فایل پشتیبانی</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* 3. Reports, Aging 30-50 & Stimulsoft Excel Summary */}
+          <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-3 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#3D2417]">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-800 shrink-0" />
+                <span>۳. گزارش‌ها، گزارش سنی ۳۰-۵۰ و خروجی اکسل استیمول‌سافت</span>
+              </div>
+              <p className="text-[11px] text-[#4B3629] leading-relaxed">
+                گزارش سود و زیان تفصیلی سفارش‌های تحویل‌شده، سه‌گانه سود کارگاه و گزارش سنی مطالبات (۰ تا ۳۰ و ۳۰ تا ۵۰ روز) وضعیت نقدینگی را دقیق نشان می‌دهند؛ برای خروجی یک‌جا و استاندارد اکسل از جداول کارگاه، بخش مجزای «خروجی اکسل (استیمول‌سافت)» آماده است.
+              </p>
+            </div>
+            {onNavigate && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('reports')}
+                  className="inline-flex items-center justify-center gap-1 rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] hover:bg-[#EFE6D8] px-2 py-1.5 text-[11px] font-medium text-[#3D2417]"
+                >
+                  <span>گزارش‌ها</span>
+                  <ArrowLeft className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('exports')}
+                  className="inline-flex items-center justify-center gap-1 rounded-xs bg-emerald-800 hover:bg-emerald-900 px-2 py-1.5 text-[11px] font-medium text-white"
+                >
+                  <span>خروجی اکسل</span>
+                  <ArrowLeft className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Verified Technical & Creator Specification Strip */}
+        <div className="rounded-xs border border-[#EFE6D8] bg-[#FAF6F0]/70 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5C4334]">
+          <div>
+            <span className="font-bold text-[#3D2417]">مشخصات فنی و پشتیبانی سامانه: </span>
+            محاسبه مالی دقیق ریالی (Decimal.js) · تقویم رسمی هجری شمسی · ذخیره‌سازی آفلاین و مستقل IndexedDB · خروجی اکسل راست‌به‌چپ
+          </div>
+          <div className="flex flex-wrap items-center gap-3 tabular-nums text-[#3D2417]">
+            <span>تولید و توسعه: گروه نرم‌افزاری آسان‌ساز (Asan saz · ایران)</span>
+            <span dir="ltr">09198675179 · mahdyabbasy@yahoo.com</span>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

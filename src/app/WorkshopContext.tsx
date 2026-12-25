@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  ActiveUserSession,
+  AppModuleId,
   AuditLogEntry,
   CostPreset,
   CurrencyDisplay,
@@ -10,13 +12,20 @@ import {
   Payment,
   Product,
   Recipe,
+  UserRole,
   WorkshopExpense,
   WorkshopSettings,
   WorkspaceMode,
 } from '../types/domain.ts';
 import { WorkshopRepository, createDefaultSettings } from '../data/repositories/workshopRepository.ts';
 import { ensureDemoDataSeeded } from '../models/seedDemoData.ts';
-import { hashPassword, verifyPassword } from '../services/authService.ts';
+import { hashPassword } from '../services/authService.ts';
+import {
+  USER_ROLE_LABELS_FA,
+  authenticateWorkshopUser,
+  canAccessModule,
+  createAdminSession,
+} from '../services/rbacService.ts';
 import {
   executeEndDemoAndStartReal,
   getDemoEndedAt,
@@ -24,22 +33,7 @@ import {
 } from '../services/demoCleanupService.ts';
 import { formatJalaliDateTime } from '../lib/dates/jalali.ts';
 
-export type ModuleId =
-  | 'dashboard'
-  | 'orders'
-  | 'customers'
-  | 'products'
-  | 'materials'
-  | 'purchases'
-  | 'costing'
-  | 'pricing'
-  | 'expenses'
-  | 'payments'
-  | 'reports'
-  | 'exports'
-  | 'settings'
-  | 'guide'
-  | 'about';
+export type ModuleId = AppModuleId;
 
 interface ToastMessage {
   id: string;
@@ -64,7 +58,13 @@ interface WorkshopContextValue {
   loading: boolean;
   isAuthenticated: boolean;
   hasPasswordConfigured: boolean;
-  login: (password: string) => Promise<boolean>;
+  activeUser: ActiveUserSession | null;
+  canAccess: (moduleId: ModuleId) => boolean;
+  login: (password: string, username?: string) => Promise<boolean>;
+  loginWithDetails: (
+    password: string,
+    username?: string
+  ) => Promise<{ ok: boolean; reason?: string }>;
   setupAdminPassword: (password: string, workshopName?: string) => Promise<void>;
   enterDemoSession: () => Promise<void>;
   logout: () => void;
@@ -91,6 +91,8 @@ const WorkshopContext = createContext<WorkshopContextValue | null>(null);
 export const MODE_STORAGE_KEY = 'shiriniyar_workspace_mode';
 export const SESSION_AUTH_KEY = 'shiriniyar_session_unlocked';
 export const REAL_SESSION_AUTH_KEY = 'shiriniyar_real_unlocked';
+export const SESSION_USER_KEY = 'shiriniyar_session_user';
+export const REAL_SESSION_USER_KEY = 'shiriniyar_real_session_user';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -130,11 +132,13 @@ export function transitionWorkspaceModeStorage(
   if (nextMode === WorkspaceMode.DEMO) {
     // Switching to DEMO always revokes REAL session authorization without touching stored data
     session.removeItem(REAL_SESSION_AUTH_KEY);
+    session.removeItem(REAL_SESSION_USER_KEY);
     return { shouldLock: false };
   }
   const hasRealSession = session.getItem(REAL_SESSION_AUTH_KEY) === '1';
   if (!hasRealSession) {
     session.removeItem(SESSION_AUTH_KEY);
+    session.removeItem(SESSION_USER_KEY);
     return { shouldLock: true };
   }
   return { shouldLock: false };
@@ -146,12 +150,36 @@ export function transitionEnterDemoStorage(local: StorageLike, session: StorageL
   }
   local.setItem(MODE_STORAGE_KEY, WorkspaceMode.DEMO);
   session.removeItem(REAL_SESSION_AUTH_KEY);
+  session.removeItem(REAL_SESSION_USER_KEY);
   session.setItem(SESSION_AUTH_KEY, '1');
 }
 
 export function transitionLogoutStorage(session: StorageLike): void {
   session.removeItem(SESSION_AUTH_KEY);
   session.removeItem(REAL_SESSION_AUTH_KEY);
+  session.removeItem(SESSION_USER_KEY);
+  session.removeItem(REAL_SESSION_USER_KEY);
+}
+
+function readStoredSessionUser(
+  targetMode: WorkspaceMode,
+  isAuthed: boolean,
+  session: StorageLike
+): ActiveUserSession | null {
+  if (!isAuthed) return null;
+  const key = targetMode === WorkspaceMode.REAL ? REAL_SESSION_USER_KEY : SESSION_USER_KEY;
+  const raw = session.getItem(key);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as ActiveUserSession;
+      if (parsed && parsed.role && Array.isArray(parsed.allowedModules)) {
+        return parsed;
+      }
+    } catch {
+      // ignore malformed session storage
+    }
+  }
+  return createAdminSession();
 }
 
 export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -207,8 +235,10 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, []);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
-    () => readInitialWorkspaceState(localStorage, sessionStorage).isAuthenticated
+  const initialAuthState = readInitialWorkspaceState(localStorage, sessionStorage);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(initialAuthState.isAuthenticated);
+  const [activeUser, setActiveUser] = useState<ActiveUserSession | null>(() =>
+    readStoredSessionUser(initialAuthState.mode, initialAuthState.isAuthenticated, sessionStorage)
   );
 
   const [settings, setSettings] = useState<WorkshopSettings>(createDefaultSettings);
@@ -284,6 +314,13 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const { shouldLock } = transitionWorkspaceModeStorage(nextMode, localStorage, sessionStorage);
       if (shouldLock) {
         setIsAuthenticated(false);
+        setActiveUser(null);
+      } else if (nextMode === WorkspaceMode.DEMO) {
+        const adminSess = createAdminSession();
+        sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(adminSess));
+        setActiveUser(adminSess);
+      } else {
+        setActiveUser(readStoredSessionUser(WorkspaceMode.REAL, true, sessionStorage));
       }
       setMode(nextMode);
       notify(
@@ -298,22 +335,47 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const hasPasswordConfigured = Boolean(settings.adminPasswordHash && settings.adminPasswordSalt);
 
-  const login = useCallback(
-    async (password: string): Promise<boolean> => {
-      if (!settings.adminPasswordHash || !settings.adminPasswordSalt) return false;
-      const ok = await verifyPassword(password, settings.adminPasswordHash, settings.adminPasswordSalt);
-      if (ok) {
+  const canAccess = useCallback(
+    (moduleId: ModuleId) => canAccessModule(activeUser, moduleId),
+    [activeUser]
+  );
+
+  const loginWithDetails = useCallback(
+    async (
+      password: string,
+      username?: string
+    ): Promise<{ ok: boolean; reason?: string }> => {
+      const result = await authenticateWorkshopUser({ settings, password, username });
+      if (result.ok && result.session) {
         sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+        sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(result.session));
         if (mode === WorkspaceMode.REAL) {
           sessionStorage.setItem(REAL_SESSION_AUTH_KEY, '1');
+          sessionStorage.setItem(REAL_SESSION_USER_KEY, JSON.stringify(result.session));
         }
+        setActiveUser(result.session);
         setIsAuthenticated(true);
-        await repo.logAudit('ADMIN_LOGIN', 'auth', 'admin', 'ورود مدیر کارگاه به سامانه');
+        setActiveModuleState('dashboard');
+        setModuleHistory([]);
+        await repo.logAudit(
+          'USER_LOGIN',
+          'auth',
+          result.session.userId,
+          `ورود ${result.session.fullName} (${USER_ROLE_LABELS_FA[result.session.role]}) به سامانه`
+        );
         await refresh();
       }
-      return ok;
+      return { ok: result.ok, reason: result.reason };
     },
-    [settings.adminPasswordHash, settings.adminPasswordSalt, mode, repo, refresh]
+    [settings, mode, repo, refresh]
+  );
+
+  const login = useCallback(
+    async (password: string, username?: string): Promise<boolean> => {
+      const res = await loginWithDetails(password, username);
+      return res.ok;
+    },
+    [loginWithDetails]
   );
 
   const setupAdminPassword = useCallback(
@@ -326,10 +388,14 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         adminPasswordSalt: salt,
       };
       await repo.saveSettings(nextSettings);
+      const adminSession = createAdminSession();
       sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+      sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(adminSession));
       if (mode === WorkspaceMode.REAL) {
         sessionStorage.setItem(REAL_SESSION_AUTH_KEY, '1');
+        sessionStorage.setItem(REAL_SESSION_USER_KEY, JSON.stringify(adminSession));
       }
+      setActiveUser(adminSession);
       setIsAuthenticated(true);
       await refresh();
       notify('گذرواژه مدیر با موفقیت ثبت و سامانه فعال شد.');
@@ -339,10 +405,13 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const enterDemoSession = useCallback(async () => {
     if (isDemoPermanentlyEnded(localStorage)) {
-      notify('محیط آزمایشی برای این نصب به‌صورت دائم غیرفعال شده است.', 'error');
+      notify('محیط آزمایشی برای این نصب به‌طور دائم غیرفعال شده است.', 'error');
       return;
     }
     transitionEnterDemoStorage(localStorage, sessionStorage);
+    const adminSession = createAdminSession();
+    sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(adminSession));
+    setActiveUser(adminSession);
     setIsAuthenticated(true);
     if (mode === WorkspaceMode.DEMO) {
       await loadWorkspaceData(WorkspaceMode.DEMO);
@@ -353,7 +422,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [mode, loadWorkspaceData, notify]);
 
   const endDemoAndStartReal = useCallback(async (): Promise<{ completedAt: string }> => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || activeUser?.role !== UserRole.ADMIN) {
       throw new Error('فقط مدیر احراز هویت‌شده مجاز به اجرای این عملیات است.');
     }
     const result = await executeEndDemoAndStartReal({
@@ -378,10 +447,12 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'demo_cleanup',
         `پایان محیط آزمایشی و حذف پایگاه داده آزمایشی در ${formatJalaliDateTime(result.completedAt)}`
       );
+      setActiveUser(readStoredSessionUser(WorkspaceMode.REAL, true, sessionStorage));
       setIsAuthenticated(true);
       setMode(WorkspaceMode.REAL);
       await loadWorkspaceData(WorkspaceMode.REAL);
     } else {
+      setActiveUser(null);
       setIsAuthenticated(false);
       setMode(WorkspaceMode.REAL);
     }
@@ -391,10 +462,11 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'success'
     );
     return { completedAt: result.completedAt };
-  }, [isAuthenticated, loadWorkspaceData, notify]);
+  }, [isAuthenticated, activeUser, loadWorkspaceData, notify]);
 
   const logout = useCallback(() => {
     transitionLogoutStorage(sessionStorage);
+    setActiveUser(null);
     setIsAuthenticated(false);
     notify('سامانه قفل شد.', 'info');
   }, [notify]);
@@ -423,7 +495,10 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     loading,
     isAuthenticated,
     hasPasswordConfigured,
+    activeUser,
+    canAccess,
     login,
+    loginWithDetails,
     setupAdminPassword,
     enterDemoSession,
     logout,

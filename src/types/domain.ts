@@ -77,6 +77,50 @@ export enum WorkspaceMode {
   DEMO = 'DEMO',
 }
 
+export enum UserRole {
+  ADMIN = 'ADMIN',
+  CASHIER = 'CASHIER',
+  STAFF = 'STAFF',
+}
+
+export type AppModuleId =
+  | 'dashboard'
+  | 'orders'
+  | 'customers'
+  | 'products'
+  | 'materials'
+  | 'purchases'
+  | 'costing'
+  | 'pricing'
+  | 'expenses'
+  | 'payments'
+  | 'reports'
+  | 'exports'
+  | 'settings'
+  | 'guide'
+  | 'about';
+
+export interface StaffAccount {
+  id: string;
+  fullName: string;
+  username: string;
+  role: UserRole;
+  passwordHash: string;
+  passwordSalt: string;
+  allowedModules: AppModuleId[];
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActiveUserSession {
+  userId: string;
+  fullName: string;
+  username: string;
+  role: UserRole;
+  allowedModules: AppModuleId[];
+}
+
 export interface Customer {
   id: string;
   name: string;
@@ -317,7 +361,9 @@ export interface WorkshopSettings {
   defaultTargetMarginPercent: string;
   adminPasswordHash?: string;
   adminPasswordSalt?: string;
+  staffAccounts?: StaffAccount[];
   lastBackupAt?: string;
+  lastBackupChecksum?: string;
   updatedAt: string;
 }
 

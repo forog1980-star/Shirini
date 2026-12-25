@@ -10,13 +10,14 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     demoPermanentlyEnded,
     isAuthenticated,
     hasPasswordConfigured,
-    login,
+    loginWithDetails,
     setupAdminPassword,
     enterDemoSession,
     settings,
     loading,
   } = useWorkshop();
 
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [workshopName, setWorkshopName] = useState(settings.workshopName || 'کارگاه شیرینی‌یار');
@@ -24,6 +25,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    setUsername('');
     setPassword('');
     setConfirmPassword('');
     setError(null);
@@ -43,20 +45,22 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }
 
   const isDemoMode = mode === WorkspaceMode.DEMO;
+  const hasStaffAccounts = (settings.staffAccounts ?? []).some((u) => u.active);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!password) {
-      setError('لطفاً گذرواژه مدیر را وارد کنید.');
+      setError('لطفاً گذرواژه را وارد کنید.');
       return;
     }
     setSubmitting(true);
     try {
-      const ok = await login(password);
-      if (!ok) {
-        setError('گذرواژه واردشده نادرست است.');
+      const res = await loginWithDetails(password, username);
+      if (!res.ok) {
+        setError(res.reason || 'نام کاربری یا گذرواژه واردشده نادرست است.');
       } else {
+        setUsername('');
         setPassword('');
       }
     } finally {
@@ -120,20 +124,35 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <form onSubmit={(e) => void handleLogin(e)} className="space-y-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#3D2417]">
               <Lock className="w-4 h-4 text-[#B86B2B] shrink-0" />
-              <span>{isDemoMode ? 'ورود به محیط آزمایشی (قفل‌شده)' : 'ورود مدیر به محیط واقعی کارگاه'}</span>
+              <span>{isDemoMode ? 'ورود به محیط آزمایشی (قفل‌شده)' : 'ورود کاربر به محیط واقعی کارگاه'}</span>
             </div>
             <p className="text-xs text-[#7C6556] leading-relaxed">
               {isDemoMode
                 ? 'برای بازگشایی محیط آزمایشی، گذرواژه تنظیم‌شده در محیط آزمایشی را وارد کنید یا به محیط واقعی بازگردید.'
+                : hasStaffAccounts
+                ? 'مدیر کارگاه با گذرواژه اصلی (نام کاربری خالی) و کارمندان یا صندوق‌داران با نام کاربری و گذرواژه اختصاصی خود وارد شوند.'
                 : 'برای دسترسی به سفارش‌ها، قیمت تمام‌شده و اطلاعات مشتریان کارگاه، گذرواژه مدیر محیط واقعی را وارد کنید.'}
             </p>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[#5C4334]">
+                نام کاربری (برای کارمند / صندوق‌دار — مدیر خالی بگذارد)
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="admin"
+                className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-sm text-left outline-none focus:border-[#B86B2B]"
+              />
+            </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-[#5C4334]">گذرواژه</label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={isDemoMode ? 'گذرواژه محیط آزمایشی' : 'گذرواژه مدیر محیط واقعی'}
+                placeholder={isDemoMode ? 'گذرواژه محیط آزمایشی' : 'گذرواژه ورود'}
                 className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-sm outline-none focus:border-[#B86B2B]"
               />
             </div>

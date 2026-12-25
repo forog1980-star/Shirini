@@ -270,28 +270,19 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      {/* 0. Workshop Identity Banner with App Icon & Quick Access 3-Button Aligned Strip */}
-      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <img
-            src={dashboardIconSrc}
-            alt={settings.workshopName}
-            className="w-12 h-12 rounded-full object-cover border border-[#E5D9C8] bg-white shrink-0"
-          />
-          <div className="min-w-0">
-            <div className="text-sm font-bold text-[#3D2417] truncate">{settings.workshopName}</div>
-            <div className="text-[11px] text-[#7C6556] truncate">
-              نمای کلی کارگاه شیرینی‌یار · {formatJalaliDate(today, true)}
-            </div>
+      {/* 0. Workshop Identity Banner */}
+      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] px-3.5 py-2.5 flex items-center gap-3">
+        <img
+          src={dashboardIconSrc}
+          alt={settings.workshopName}
+          className="w-12 h-12 rounded-full object-cover border border-[#E5D9C8] bg-white shrink-0"
+        />
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-[#3D2417] truncate">{settings.workshopName}</div>
+          <div className="text-[11px] text-[#7C6556] truncate">
+            نمای کلی کارگاه شیرینی‌یار · {formatJalaliDate(today, true)}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveModule('settings')}
-          className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8] shrink-0"
-        >
-          تنظیمات و گزارش‌های سامانه
-        </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

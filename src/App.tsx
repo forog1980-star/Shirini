@@ -19,7 +19,25 @@ import { AboutPage } from './modules/about/index.ts';
 import { GuidePage } from './modules/guide/index.ts';
 
 const ModuleRouter: React.FC = () => {
-  const { activeModule, setActiveModule } = useWorkshop();
+  const { activeModule, setActiveModule, canAccess } = useWorkshop();
+
+  if (!canAccess(activeModule)) {
+    return (
+      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-6 text-center space-y-2.5 max-w-md mx-auto mt-6">
+        <h2 className="text-sm font-bold text-[#3D2417]">محدودیت سطح دسترسی</h2>
+        <p className="text-xs text-[#5C4334] leading-relaxed">
+          حساب کاربری شما اجازه دسترسی به این بخش را ندارد. برای تغییر سطح دسترسی با مدیر کارگاه هماهنگ کنید.
+        </p>
+        <button
+          type="button"
+          onClick={() => setActiveModule('dashboard')}
+          className="rounded-xs bg-[#3D2417] px-4 py-2 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221]"
+        >
+          بازگشت به داشبورد
+        </button>
+      </div>
+    );
+  }
 
   switch (activeModule) {
     case 'dashboard':

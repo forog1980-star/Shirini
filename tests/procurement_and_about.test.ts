@@ -15,7 +15,18 @@ import {
   getUnitLabelFa,
 } from '../src/lib/finance/index.ts';
 import { CREATOR_INFO, AboutPage } from '../src/modules/about/index.ts';
+import { GuidePage } from '../src/modules/guide/index.ts';
 import { buildExcelXmlString, buildOrdersExcelDataset } from '../src/services/exportService.ts';
+import { hashPassword } from '../src/services/authService.ts';
+import {
+  ASSIGNABLE_STAFF_MODULES,
+  DEFAULT_ROLE_MODULES,
+  authenticateWorkshopUser,
+  canAccessModule,
+  createStaffSession,
+} from '../src/services/rbacService.ts';
+import { clearMemoryStoresForTests } from '../src/data/local/indexedDb.ts';
+import { WorkshopRepository, createDefaultSettings } from '../src/data/repositories/workshopRepository.ts';
 import {
   CurrencyDisplay,
   Customer,
@@ -30,6 +41,8 @@ import {
   Product,
   Recipe,
   UnitType,
+  UserRole,
+  WorkspaceMode,
 } from '../src/types/domain.ts';
 
 const baseTime = '2026-04-01T08:00:00Z';
@@ -755,6 +768,140 @@ test('Cake app icon, Recharts chart, dedicated Stimulsoft Excel section, Excel-o
   assert.ok(settingsSrc.includes('buildCustomerAgingReport') && settingsSrc.includes('۳۰ تا ۵۰ روز'));
   assert.ok(settingsSrc.includes('QUICK_REPORT_LINKS') && settingsSrc.includes('APP_ICON_URL'));
 });
+
+test('RBAC for staff & cashiers: authentication, default permissions, strict admin-only settings lock, and inactive account blocking', async () => {
+  const adminPw = await hashPassword('Admin#1234');
+  const cashierPw = await hashPassword('Cashier#1234');
+  const staffPw = await hashPassword('Staff#1234');
+
+  const settings = {
+    ...createDefaultSettings(),
+    adminPasswordHash: adminPw.hash,
+    adminPasswordSalt: adminPw.salt,
+    staffAccounts: [
+      {
+        id: 'u_cashier',
+        fullName: 'مریم رضایی',
+        username: 'cashier1',
+        role: UserRole.CASHIER,
+        passwordHash: cashierPw.hash,
+        passwordSalt: cashierPw.salt,
+        allowedModules: [...DEFAULT_ROLE_MODULES[UserRole.CASHIER]],
+        active: true,
+        createdAt: baseTime,
+        updatedAt: baseTime,
+      },
+      {
+        id: 'u_staff_disabled',
+        fullName: 'علی کریمی',
+        username: 'baker1',
+        role: UserRole.STAFF,
+        passwordHash: staffPw.hash,
+        passwordSalt: staffPw.salt,
+        allowedModules: [...DEFAULT_ROLE_MODULES[UserRole.STAFF]],
+        active: false,
+        createdAt: baseTime,
+        updatedAt: baseTime,
+      },
+    ],
+  };
+
+  assert.equal(ASSIGNABLE_STAFF_MODULES.includes('settings'), false);
+
+  // Admin login works with blank username or 'admin' and grants full access including settings
+  const adminRes = await authenticateWorkshopUser({ settings, password: 'Admin#1234', username: '' });
+  assert.equal(adminRes.ok, true);
+  assert.equal(adminRes.session?.role, UserRole.ADMIN);
+  assert.equal(canAccessModule(adminRes.session, 'settings'), true);
+  assert.equal(canAccessModule(adminRes.session, 'exports'), true);
+
+  const badAdmin = await authenticateWorkshopUser({ settings, password: 'Wrong', username: 'admin' });
+  assert.equal(badAdmin.ok, false);
+
+  // Cashier login succeeds with own username, sees orders/payments/exports, blocked from settings & expenses
+  const cashierRes = await authenticateWorkshopUser({
+    settings,
+    password: 'Cashier#1234',
+    username: 'Cashier1',
+  });
+  assert.equal(cashierRes.ok, true);
+  assert.equal(cashierRes.session?.role, UserRole.CASHIER);
+  assert.equal(canAccessModule(cashierRes.session, 'orders'), true);
+  assert.equal(canAccessModule(cashierRes.session, 'payments'), true);
+  assert.equal(canAccessModule(cashierRes.session, 'exports'), true);
+  assert.equal(canAccessModule(cashierRes.session, 'settings'), false);
+  assert.equal(canAccessModule(cashierRes.session, 'expenses'), false);
+
+  // Wrong cashier password fails
+  const badCashier = await authenticateWorkshopUser({
+    settings,
+    password: 'Wrong',
+    username: 'cashier1',
+  });
+  assert.equal(badCashier.ok, false);
+
+  // Inactive staff account is blocked even with correct password
+  const inactiveRes = await authenticateWorkshopUser({
+    settings,
+    password: 'Staff#1234',
+    username: 'baker1',
+  });
+  assert.equal(inactiveRes.ok, false);
+  assert.ok(inactiveRes.reason?.includes('غیرفعال'));
+
+  // Even if 'settings' appears in a non-admin allowedModules list, createStaffSession & canAccessModule block it
+  const tamperedSession = createStaffSession({
+    ...settings.staffAccounts[0],
+    allowedModules: ['dashboard', 'settings'],
+  });
+  assert.equal(tamperedSession.allowedModules.includes('settings'), false);
+  assert.equal(canAccessModule(tamperedSession, 'settings'), false);
+});
+
+test('Backup checksum key issuance persists lastBackupChecksum without breaking atomic restore verification', async () => {
+  clearMemoryStoresForTests();
+  const repo = new WorkshopRepository(WorkspaceMode.REAL);
+  await repo.saveCustomer({
+    id: 'cust_bk',
+    name: 'کافه تست پشتیبان',
+    phone: '09120001111',
+    address: '',
+    notes: '',
+  });
+
+  const payload = await repo.createBackupPayload();
+  assert.ok(payload.checksum.length > 0);
+  const after = await repo.loadAll();
+  assert.equal(after.settings.lastBackupChecksum, payload.checksum);
+  assert.ok(after.settings.lastBackupAt);
+
+  clearMemoryStoresForTests();
+  await repo.restoreBackupPayload(payload);
+  const restored = await repo.loadAll();
+  assert.equal(restored.customers.length, 1);
+  assert.equal(restored.customers[0].name, 'کافه تست پشتیبان');
+  clearMemoryStoresForTests();
+});
+
+test('Dashboard settings-link removal, Settings RBAC/Backup-Key UI, and Guide final summary section', () => {
+  const dashboardSrc = fs.readFileSync(path.resolve('src/modules/dashboard/DashboardPage.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.resolve('src/modules/settings/SettingsPage.tsx'), 'utf8');
+
+  assert.equal(dashboardSrc.includes('تنظیمات و گزارش‌های سامانه'), false);
+  assert.ok(settingsSrc.includes('مدیریت کاربران، نقش‌های کاربری و سطح دسترسی کارمندان و صندوق‌داران'));
+  assert.ok(settingsSrc.includes('lastBackupChecksum'));
+  assert.ok(settingsSrc.includes('کپی کلید پشتیبانی'));
+
+  const guideHtml = renderToStaticMarkup(React.createElement(GuidePage));
+  assert.ok(guideHtml.includes('جمع‌بندی نهایی و صفحه آخر راهنما'));
+  assert.ok(guideHtml.includes('مهم‌ترین بخش‌های تنظیمات، سطح دسترسی، صدور کلید پشتیبانی و گزارش‌ها'));
+  assert.ok(guideHtml.includes('کارمندان و صندوق‌داران'));
+  assert.ok(guideHtml.includes('صدور کلید پشتیبانی (Checksum)'));
+  assert.ok(guideHtml.includes('استیمول‌سافت'));
+  assert.ok(guideHtml.includes('گروه نرم‌افزاری آسان‌ساز'));
+  assert.ok(guideHtml.includes('09198675179'));
+});
+
 
 
 
