@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
 import { Material, MaterialPriceMethod, UnitType } from '../../types/domain.ts';
 import {
   UNIT_LABELS_FA,
+  convertUnitQuantity,
   d,
   getMaterialUnitPriceRials,
   getUnitLabelFa,
 } from '../../lib/finance/index.ts';
+import { formatJalaliDate } from '../../lib/dates/jalali.ts';
 import { formatNumberFa, sanitizeNumericInput } from '../../lib/numbers/persian.ts';
 import { validatePositiveNumber, validateRequired } from '../../lib/validation/forms.ts';
 import { Dialog, EmptyState } from '../../components/DataState.tsx';
@@ -18,6 +20,7 @@ export const MaterialsPage: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
+  const [selectedMaterialId, setSelectedMaterialId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Material | null>(null);
 
@@ -34,6 +37,11 @@ export const MaterialsPage: React.FC = () => {
   const [notes, setNotes] = useState('');
   const [active, setActive] = useState(true);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+
+  const selectedMaterial = useMemo(
+    () => materials.find((m) => m.id === selectedMaterialId) ?? null,
+    [materials, selectedMaterialId]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -137,6 +145,9 @@ export const MaterialsPage: React.FC = () => {
   const handleDelete = async (id: string) => {
     try {
       await repo.deleteMaterial(id);
+      if (selectedMaterialId === id) {
+        setSelectedMaterialId(null);
+      }
       await refresh();
       notify('ماده اولیه حذف شد.');
     } catch (err) {
@@ -145,23 +156,23 @@ export const MaterialsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+    <div className="space-y-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 flex-1">
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
-            <Search className="w-4 h-4 text-[#7C6556] absolute right-3 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
+            <Search className="w-3.5 h-3.5 text-[#7C6556] absolute right-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="جست‌وجوی نام یا دسته‌بندی ماده اولیه..."
-              className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] pr-9 pl-3 py-1.5 text-sm outline-none focus:border-[#B86B2B]"
+              placeholder="جست‌وجوی ماده اولیه..."
+              className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] pr-8 pl-2.5 py-1.5 text-xs sm:text-sm outline-none focus:border-[#B86B2B]"
             />
           </div>
           <button
             type="button"
             onClick={() => setOnlyLowStock((v) => !v)}
-            className={`rounded-xs border px-3 py-2 text-xs font-medium transition-colors ${
+            className={`rounded-xs border px-2.5 py-1.5 text-xs font-medium transition-colors ${
               onlyLowStock
                 ? 'border-amber-700 bg-amber-50 text-amber-900'
                 : 'border-[#E5D9C8] bg-[#FFFDF9] text-[#5C4334]'
@@ -174,9 +185,9 @@ export const MaterialsPage: React.FC = () => {
         <button
           type="button"
           onClick={openCreate}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xs bg-[#3D2417] px-3.5 py-2 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] transition-colors shrink-0"
+          className="inline-flex items-center justify-center gap-1.5 rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] transition-colors shrink-0"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-3.5 h-3.5" />
           افزودن ماده اولیه
         </button>
       </div>
@@ -190,94 +201,241 @@ export const MaterialsPage: React.FC = () => {
         />
       ) : (
         <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs sm:text-sm">
-              <thead className="bg-[#F3ECE1] text-xs font-semibold text-[#5C4334]">
-                <tr>
-                  <th className="px-3 py-2.5">نام ماده و دسته</th>
-                  <th className="px-3 py-2.5">واحدها (اصلی / خرید / مصرف)</th>
-                  <th className="px-3 py-2.5">موجودی فعلی</th>
-                  <th className="px-3 py-2.5">نرخ واحد مصرف ({settings.defaultMaterialPriceMethod === MaterialPriceMethod.WEIGHTED_AVERAGE ? 'میانگین موزون' : 'آخرین قیمت'})</th>
-                  <th className="px-3 py-2.5">وضعیت</th>
-                  <th className="px-3 py-2.5">عملیات</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EFE6D8]">
-                {filtered.map((m) => {
-                  const unitPrice = getMaterialUnitPriceRials(
-                    m,
-                    purchases,
-                    settings.defaultMaterialPriceMethod,
-                    m.consumptionUnit
-                  );
-                  const isLow = d(m.currentStock).lte(d(m.minimumStock));
-                  return (
-                    <tr key={m.id} className="hover:bg-[#FAF6F0]/80 transition-colors">
-                      <td className="px-3 py-2.5">
-                        <div className="font-medium text-[#2A1810]">{m.name}</div>
-                        <div className="text-[11px] text-[#7C6556]">{m.category}</div>
-                      </td>
-                      <td className="px-3 py-2.5 text-xs text-[#5C4334]">
-                        {getUnitLabelFa(m.primaryUnit, m.customUnitLabel)} /{' '}
-                        {getUnitLabelFa(m.purchaseUnit, m.customUnitLabel)} /{' '}
-                        {getUnitLabelFa(m.consumptionUnit, m.customUnitLabel)}
-                      </td>
-                      <td className="px-3 py-2.5 tabular-nums">
-                        <span className={isLow ? 'font-bold text-red-700' : 'text-[#2A1810]'}>
-                          {formatNumberFa(m.currentStock, 2)} {getUnitLabelFa(m.primaryUnit, m.customUnitLabel)}
-                        </span>
-                        <div className="text-[11px] text-[#7C6556]">
-                          حداقل: {formatNumberFa(m.minimumStock, 2)}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {unitPrice === null ? (
-                          <span className="text-xs text-amber-800">بدون سابقه خرید</span>
-                        ) : (
-                          <div>
-                            <MoneyDisplay rials={unitPrice.toFixed()} maxDecimals={2} />
-                            <span className="text-[11px] text-[#7C6556] mr-1">
-                              / {getUnitLabelFa(m.consumptionUnit, m.customUnitLabel)}
-                            </span>
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs">
-                        {!m.active ? (
-                          <span className="text-[#7C6556]">غیرفعال</span>
-                        ) : isLow ? (
-                          <span className="text-red-700 font-medium">کمبود موجودی</span>
-                        ) : (
-                          <span className="text-emerald-800 font-medium">فعال و کافی</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-3 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => openEdit(m)}
-                            className="font-medium text-[#3D2417] hover:underline"
-                          >
-                            ویرایش
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDelete(m.id)}
-                            className="text-red-700 hover:text-red-900"
-                            title="حذف"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <table className="w-full table-fixed text-right text-xs">
+            <thead className="bg-[#F3ECE1] text-[11px] font-semibold text-[#5C4334]">
+              <tr>
+                <th className="px-2.5 sm:px-3 py-2">نام ماده</th>
+                <th className="w-24 sm:w-32 px-2.5 sm:px-3 py-2">موجودی فعلی</th>
+                <th className="w-24 sm:w-32 px-2.5 sm:px-3 py-2">وضعیت</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EFE6D8]">
+              {filtered.map((m) => {
+                const isLow = d(m.currentStock).lte(d(m.minimumStock));
+                return (
+                  <tr
+                    key={m.id}
+                    onClick={() => setSelectedMaterialId(m.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedMaterialId(m.id);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    title="برای مشاهده اطلاعات کامل ماده اولیه کلیک کنید"
+                    className="press-tile cursor-pointer hover:bg-[#FAF6F0] active:bg-[#F3ECE1] transition-colors"
+                  >
+                    <td className="px-2.5 sm:px-3 py-2">
+                      <div className="font-semibold text-[#2A1810] truncate">{m.name}</div>
+                      <div className="text-[10px] text-[#7C6556] truncate">{m.category}</div>
+                    </td>
+                    <td className="px-2.5 sm:px-3 py-2 tabular-nums">
+                      <span className={isLow ? 'font-bold text-red-700' : 'font-semibold text-[#2A1810]'}>
+                        {formatNumberFa(m.currentStock, 2)} {getUnitLabelFa(m.primaryUnit, m.customUnitLabel)}
+                      </span>
+                    </td>
+                    <td className="px-2.5 sm:px-3 py-2 text-[11px]">
+                      {!m.active ? (
+                        <span className="text-[#7C6556]">غیرفعال</span>
+                      ) : isLow ? (
+                        <span className="text-red-700 font-semibold">کمبود موجودی</span>
+                      ) : (
+                        <span className="text-emerald-800 font-medium">کافی</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="px-3 py-1.5 border-t border-[#EFE6D8] bg-[#FAF6F0]/60 text-[11px] text-[#7C6556]">
+            برای مشاهده جزئیات واحدها، نرخ خرید، سوابق خرید، ویرایش یا حذف، روی هر ماده کلیک کنید.
           </div>
         </div>
       )}
+
+      {/* Material Detail Modal */}
+      <Dialog
+        open={Boolean(selectedMaterial)}
+        onClose={() => setSelectedMaterialId(null)}
+        title={selectedMaterial ? `جزئیات ماده اولیه: ${selectedMaterial.name}` : 'جزئیات ماده اولیه'}
+        maxWidthClass="max-w-2xl"
+      >
+        {selectedMaterial && (() => {
+          const unitConsPrice = getMaterialUnitPriceRials(
+            selectedMaterial,
+            purchases,
+            settings.defaultMaterialPriceMethod,
+            selectedMaterial.consumptionUnit
+          );
+          const unitPrimaryPrice = getMaterialUnitPriceRials(
+            selectedMaterial,
+            purchases,
+            settings.defaultMaterialPriceMethod,
+            selectedMaterial.primaryUnit
+          );
+          const isLow = d(selectedMaterial.currentStock).lte(d(selectedMaterial.minimumStock));
+          let currentInConsumption = d(selectedMaterial.currentStock);
+          try {
+            currentInConsumption = convertUnitQuantity(
+              selectedMaterial.currentStock,
+              selectedMaterial.primaryUnit,
+              selectedMaterial.consumptionUnit,
+              selectedMaterial
+            );
+          } catch {
+            // keep primary fallback
+          }
+          const materialPurchases = purchases
+            .filter((p) => p.materialId === selectedMaterial.id)
+            .sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate));
+
+          const primaryLbl = getUnitLabelFa(selectedMaterial.primaryUnit, selectedMaterial.customUnitLabel);
+          const purchaseLbl = getUnitLabelFa(selectedMaterial.purchaseUnit, selectedMaterial.customUnitLabel);
+          const consLbl = getUnitLabelFa(selectedMaterial.consumptionUnit, selectedMaterial.customUnitLabel);
+
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE6D8]">
+                <div>
+                  <div className="text-sm font-bold text-[#3D2417]">{selectedMaterial.name}</div>
+                  <div className="text-[11px] text-[#7C6556] mt-0.5">
+                    دسته‌بندی: {selectedMaterial.category} · وضعیت:{' '}
+                    <strong
+                      className={
+                        !selectedMaterial.active
+                          ? 'text-[#7C6556]'
+                          : isLow
+                          ? 'text-red-700'
+                          : 'text-emerald-800'
+                      }
+                    >
+                      {!selectedMaterial.active ? 'غیرفعال' : isLow ? 'کمبود موجودی' : 'فعال و کافی'}
+                    </strong>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedMaterial;
+                      setSelectedMaterialId(null);
+                      openEdit(target);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221]"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    ویرایش
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(selectedMaterial.id)}
+                    className="inline-flex items-center gap-1 rounded-xs border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    حذف
+                  </button>
+                </div>
+              </div>
+
+              {/* 3-Column Metrics */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                  <div className="text-[11px] text-[#7C6556]">موجودی فعلی انبار</div>
+                  <div className={`text-sm font-bold mt-0.5 tabular-nums ${isLow ? 'text-red-700' : 'text-[#3D2417]'}`}>
+                    {formatNumberFa(selectedMaterial.currentStock, 2)} {primaryLbl}
+                  </div>
+                  {selectedMaterial.primaryUnit !== selectedMaterial.consumptionUnit && (
+                    <div className="text-[10px] text-[#5C4334] tabular-nums">
+                      معادل {formatNumberFa(currentInConsumption.toFixed(), 0)} {consLbl}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                  <div className="text-[11px] text-[#7C6556]">حداقل موجودی مجاز</div>
+                  <div className="text-sm font-bold text-[#3D2417] mt-0.5 tabular-nums">
+                    {formatNumberFa(selectedMaterial.minimumStock, 2)} {primaryLbl}
+                  </div>
+                </div>
+
+                <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                  <div className="text-[11px] text-[#7C6556]">
+                    نرخ فعلی ({settings.defaultMaterialPriceMethod === MaterialPriceMethod.WEIGHTED_AVERAGE ? 'میانگین موزون' : 'آخرین قیمت'})
+                  </div>
+                  {unitConsPrice === null ? (
+                    <div className="text-xs font-medium text-amber-800 mt-1">بدون سابقه خرید</div>
+                  ) : (
+                    <div className="mt-0.5 space-y-0.5">
+                      <div className="font-bold text-[#3D2417]">
+                        <MoneyDisplay rials={unitConsPrice.toFixed()} maxDecimals={2} /> / {consLbl}
+                      </div>
+                      {unitPrimaryPrice && selectedMaterial.primaryUnit !== selectedMaterial.consumptionUnit && (
+                        <div className="text-[10px] text-[#5C4334]">
+                          <MoneyDisplay rials={unitPrimaryPrice.toFixed()} maxDecimals={0} /> / {primaryLbl}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Units & Factors */}
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-1.5">
+                <div className="font-bold text-[#3D2417]">واحدها و ضرایب تبدیل</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-[#5C4334]">
+                  <div>واحد اصلی انبار: <strong className="text-[#2A1810]">{primaryLbl}</strong></div>
+                  <div>واحد خرید: <strong className="text-[#2A1810]">{purchaseLbl}</strong></div>
+                  <div>واحد مصرف دستور: <strong className="text-[#2A1810]">{consLbl}</strong></div>
+                </div>
+                <div className="text-[11px] text-[#5C4334] pt-1 border-t border-[#EFE6D8] tabular-nums">
+                  هر ۱ {purchaseLbl} = {formatNumberFa(selectedMaterial.purchaseToPrimaryFactor, 3)} {primaryLbl} · هر ۱ {primaryLbl} = {formatNumberFa(selectedMaterial.primaryToConsumptionFactor, 3)} {consLbl}
+                </div>
+              </div>
+
+              {/* Notes */}
+              {selectedMaterial.notes && (
+                <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5 text-[11px] text-[#4B3629]">
+                  <strong>توضیحات:</strong> {selectedMaterial.notes}
+                </div>
+              )}
+
+              {/* Recent Purchases */}
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-1.5">
+                <div className="font-bold text-[#3D2417]">سوابق خرید اخیر این ماده ({formatNumberFa(materialPurchases.length, 0)})</div>
+                {materialPurchases.length === 0 ? (
+                  <p className="text-[11px] text-[#7C6556]">هنوز خریدی برای این ماده ثبت نشده است.</p>
+                ) : (
+                  <div className="divide-y divide-[#EFE6D8]">
+                    {materialPurchases.slice(0, 4).map((p) => (
+                      <div key={p.id} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[#2A1810]">
+                          {formatJalaliDate(p.purchaseDate)} · {p.supplier || 'تأمین‌کننده'} · {formatNumberFa(p.quantity, 2)} {getUnitLabelFa(p.unit, selectedMaterial.customUnitLabel)}
+                        </span>
+                        <span className="font-semibold text-[#3D2417] shrink-0">
+                          <MoneyDisplay rials={p.totalAmountRials} />
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-start pt-2 border-t border-[#EFE6D8]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMaterialId(null)}
+                  className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3.5 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+                >
+                  بازگشت
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Dialog>
 
       <Dialog
         open={formOpen}

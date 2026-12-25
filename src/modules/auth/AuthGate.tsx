@@ -7,6 +7,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const {
     mode,
     switchMode,
+    demoPermanentlyEnded,
     isAuthenticated,
     hasPasswordConfigured,
     login,
@@ -224,7 +225,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 انتخاب محیط واقعی همیشه به صفحه ورود مستقل و گذرواژه مدیر محیط واقعی هدایت می‌شود.
               </p>
             </>
-          ) : (
+          ) : !demoPermanentlyEnded ? (
             <>
               <button
                 type="button"
@@ -237,6 +238,10 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 نسخه آزمایشی از پایگاه داده کاملاً مجزا استفاده می‌کند و داده‌های واقعی شما را تغییر نمی‌دهد.
               </p>
             </>
+          ) : (
+            <p className="text-[11px] text-[#7C6556] text-center leading-relaxed">
+              نسخه عملیاتی کارگاه فعال است و تمام داده‌ها به‌صورت امن در حافظه محلی دستگاه نگهداری می‌شوند.
+            </p>
           )}
         </div>
       </div>

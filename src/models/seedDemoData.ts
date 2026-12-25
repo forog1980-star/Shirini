@@ -15,15 +15,19 @@ import {
 import { createDefaultLaborActivities } from '../lib/finance/index.ts';
 import { WorkshopRepository } from '../data/repositories/workshopRepository.ts';
 import { idbGetAll } from '../data/local/indexedDb.ts';
+import { isDemoPermanentlyEnded } from '../services/demoCleanupService.ts';
 
 let demoSeedPromise: Promise<void> | null = null;
 
 /**
  * Populates ONLY the isolated DEMO database (`shiriniyar_demo_v1`).
  * Never writes into the REAL workshop database.
- * Uses an in-flight mutex promise to prevent duplicate seeding under concurrent mounts.
+ * Respects the external permanent cleanup marker and uses an in-flight mutex promise.
  */
 export async function ensureDemoDataSeeded(): Promise<void> {
+  if (isDemoPermanentlyEnded()) {
+    return;
+  }
   if (demoSeedPromise) {
     return demoSeedPromise;
   }
@@ -34,6 +38,7 @@ export async function ensureDemoDataSeeded(): Promise<void> {
 }
 
 async function runDemoSeedInternal(): Promise<void> {
+  if (isDemoPermanentlyEnded()) return;
   const repo = new WorkshopRepository(WorkspaceMode.DEMO);
   const existingMaterials = await idbGetAll(WorkspaceMode.DEMO, 'materials');
   if (existingMaterials.length > 0) return;

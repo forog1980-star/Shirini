@@ -17,6 +17,12 @@ import {
 import { WorkshopRepository, createDefaultSettings } from '../data/repositories/workshopRepository.ts';
 import { ensureDemoDataSeeded } from '../models/seedDemoData.ts';
 import { hashPassword, verifyPassword } from '../services/authService.ts';
+import {
+  executeEndDemoAndStartReal,
+  getDemoEndedAt,
+  isDemoPermanentlyEnded,
+} from '../services/demoCleanupService.ts';
+import { formatJalaliDateTime } from '../lib/dates/jalali.ts';
 
 export type ModuleId =
   | 'dashboard'
@@ -31,6 +37,7 @@ export type ModuleId =
   | 'payments'
   | 'reports'
   | 'settings'
+  | 'guide'
   | 'about';
 
 interface ToastMessage {
@@ -42,6 +49,9 @@ interface ToastMessage {
 interface WorkshopContextValue {
   mode: WorkspaceMode;
   switchMode: (nextMode: WorkspaceMode) => Promise<void>;
+  demoPermanentlyEnded: boolean;
+  demoEndedAt: string | null;
+  endDemoAndStartReal: () => Promise<{ completedAt: string }>;
   activeModule: ModuleId;
   setActiveModule: (m: ModuleId) => void;
   canGoBack: boolean;
@@ -88,6 +98,12 @@ export function readInitialWorkspaceState(
   local: StorageLike,
   session: StorageLike
 ): { mode: WorkspaceMode; isAuthenticated: boolean } {
+  if (isDemoPermanentlyEnded(local)) {
+    return {
+      mode: WorkspaceMode.REAL,
+      isAuthenticated: session.getItem(REAL_SESSION_AUTH_KEY) === '1',
+    };
+  }
   const savedMode = local.getItem(MODE_STORAGE_KEY);
   const mode = savedMode === WorkspaceMode.DEMO ? WorkspaceMode.DEMO : WorkspaceMode.REAL;
   const isAuthenticated =
@@ -102,6 +118,10 @@ export function transitionWorkspaceModeStorage(
   local: StorageLike,
   session: StorageLike
 ): { shouldLock: boolean } {
+  if (nextMode === WorkspaceMode.DEMO && isDemoPermanentlyEnded(local)) {
+    local.setItem(MODE_STORAGE_KEY, WorkspaceMode.REAL);
+    return { shouldLock: session.getItem(REAL_SESSION_AUTH_KEY) !== '1' };
+  }
   local.setItem(MODE_STORAGE_KEY, nextMode);
   if (nextMode === WorkspaceMode.DEMO) {
     // Switching to DEMO always revokes REAL session authorization without touching stored data
@@ -117,6 +137,9 @@ export function transitionWorkspaceModeStorage(
 }
 
 export function transitionEnterDemoStorage(local: StorageLike, session: StorageLike): void {
+  if (isDemoPermanentlyEnded(local)) {
+    throw new Error('محیط آزمایشی در این نصب به‌طور دائم غیرفعال شده است.');
+  }
   local.setItem(MODE_STORAGE_KEY, WorkspaceMode.DEMO);
   session.removeItem(REAL_SESSION_AUTH_KEY);
   session.setItem(SESSION_AUTH_KEY, '1');
@@ -131,6 +154,10 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [mode, setMode] = useState<WorkspaceMode>(
     () => readInitialWorkspaceState(localStorage, sessionStorage).mode
   );
+  const [demoPermanentlyEnded, setDemoPermanentlyEnded] = useState<boolean>(() =>
+    isDemoPermanentlyEnded(localStorage)
+  );
+  const [demoEndedAt, setDemoEndedAt] = useState<string | null>(() => getDemoEndedAt(localStorage));
 
   const [activeModule, setActiveModuleState] = useState<ModuleId>('dashboard');
   const [moduleHistory, setModuleHistory] = useState<ModuleId[]>([]);
@@ -233,6 +260,10 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const switchMode = useCallback(
     async (nextMode: WorkspaceMode) => {
+      if (nextMode === WorkspaceMode.DEMO && isDemoPermanentlyEnded(localStorage)) {
+        notify('محیط آزمایشی پایان یافته و به‌صورت دائم غیرفعال شده است.', 'info');
+        return;
+      }
       const { shouldLock } = transitionWorkspaceModeStorage(nextMode, localStorage, sessionStorage);
       if (shouldLock) {
         setIsAuthenticated(false);
@@ -290,6 +321,10 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const enterDemoSession = useCallback(async () => {
+    if (isDemoPermanentlyEnded(localStorage)) {
+      notify('محیط آزمایشی برای این نصب به‌صورت دائم غیرفعال شده است.', 'error');
+      return;
+    }
     transitionEnterDemoStorage(localStorage, sessionStorage);
     setIsAuthenticated(true);
     if (mode === WorkspaceMode.DEMO) {
@@ -299,6 +334,47 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     notify('ورود به محیط آزمایشی شیرینی‌یار با داده‌های نمونه انجام شد.', 'info');
   }, [mode, loadWorkspaceData, notify]);
+
+  const endDemoAndStartReal = useCallback(async (): Promise<{ completedAt: string }> => {
+    if (!isAuthenticated) {
+      throw new Error('فقط مدیر احراز هویت‌شده مجاز به اجرای این عملیات است.');
+    }
+    const result = await executeEndDemoAndStartReal({
+      localStorageRef: localStorage,
+      sessionStorageRef: sessionStorage,
+      modeStorageKey: MODE_STORAGE_KEY,
+      demoSessionKey: SESSION_AUTH_KEY,
+      realSessionKey: REAL_SESSION_AUTH_KEY,
+    });
+
+    setDemoPermanentlyEnded(true);
+    setDemoEndedAt(result.completedAt);
+    setModuleHistory([]);
+    setActiveModuleState('dashboard');
+
+    const hasRealSession = sessionStorage.getItem(REAL_SESSION_AUTH_KEY) === '1';
+    if (hasRealSession) {
+      const realRepo = new WorkshopRepository(WorkspaceMode.REAL);
+      await realRepo.logAudit(
+        'DEMO_ENDED',
+        'system',
+        'demo_cleanup',
+        `پایان محیط آزمایشی و حذف پایگاه داده آزمایشی در ${formatJalaliDateTime(result.completedAt)}`
+      );
+      setIsAuthenticated(true);
+      setMode(WorkspaceMode.REAL);
+      await loadWorkspaceData(WorkspaceMode.REAL);
+    } else {
+      setIsAuthenticated(false);
+      setMode(WorkspaceMode.REAL);
+    }
+
+    notify(
+      `پایان محیط آزمایشی با موفقیت انجام شد (${formatJalaliDateTime(result.completedAt)}). اکنون در محیط واقعی کارگاه هستید.`,
+      'success'
+    );
+    return { completedAt: result.completedAt };
+  }, [isAuthenticated, loadWorkspaceData, notify]);
 
   const logout = useCallback(() => {
     transitionLogoutStorage(sessionStorage);
@@ -316,6 +392,9 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const value: WorkshopContextValue = {
     mode,
     switchMode,
+    demoPermanentlyEnded,
+    demoEndedAt,
+    endDemoAndStartReal,
     activeModule,
     setActiveModule,
     canGoBack,

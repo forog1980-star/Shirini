@@ -15,9 +15,10 @@ import { PaymentsPage } from './modules/payments/PaymentsPage.tsx';
 import { ReportsPage } from './modules/reports/ReportsPage.tsx';
 import { SettingsPage } from './modules/settings/SettingsPage.tsx';
 import { AboutPage } from './modules/about/index.ts';
+import { GuidePage } from './modules/guide/index.ts';
 
 const ModuleRouter: React.FC = () => {
-  const { activeModule } = useWorkshop();
+  const { activeModule, setActiveModule } = useWorkshop();
 
   switch (activeModule) {
     case 'dashboard':
@@ -44,6 +45,8 @@ const ModuleRouter: React.FC = () => {
       return <ReportsPage />;
     case 'settings':
       return <SettingsPage />;
+    case 'guide':
+      return <GuidePage onNavigate={setActiveModule} />;
     case 'about':
       return <AboutPage />;
     default:

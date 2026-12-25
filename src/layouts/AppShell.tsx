@@ -5,6 +5,7 @@ import {
   BookOpen,
   Calculator,
   CreditCard,
+  HelpCircle,
   Info,
   LayoutDashboard,
   Lock,
@@ -20,7 +21,11 @@ import {
 } from 'lucide-react';
 import { ModuleId, useWorkshop } from '../app/WorkshopContext.tsx';
 import { CurrencyDisplay, WorkspaceMode } from '../types/domain.ts';
-import { OfflineIndicator, PWAInstallButton } from '../components/PWAControls.tsx';
+import {
+  InstallShareButton,
+  OfflineIndicator,
+  PWAInstallButton,
+} from '../components/PWAControls.tsx';
 
 interface NavItem {
   id: ModuleId;
@@ -41,6 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'payments', label: 'پرداخت‌ها', icon: CreditCard },
   { id: 'reports', label: 'گزارش‌ها', icon: BarChart3 },
   { id: 'settings', label: 'تنظیمات و پشتیبان', icon: Settings },
+  { id: 'guide', label: 'راهنمای استفاده', icon: HelpCircle },
   { id: 'about', label: 'درباره ما', icon: Info },
 ];
 
@@ -52,6 +58,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     goBack,
     mode,
     switchMode,
+    demoPermanentlyEnded,
     settings,
     toggleCurrencyDisplay,
     logout,
@@ -101,53 +108,71 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-0.5">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
+            const isGuide = item.id === 'guide';
+            const isAbout = item.id === 'about';
+            const itemColorClass = isGuide
+              ? active
+                ? 'border border-[#164A3E] bg-[#164A3E] text-[#FFFDF9] font-medium'
+                : 'border border-[#A9D1C4] bg-[#EAF5F1] text-[#164A3E] font-medium hover:bg-[#D8ECE5]'
+              : isAbout
+              ? active
+                ? 'border border-[#28345E] bg-[#28345E] text-[#FFFDF9] font-medium'
+                : 'border border-[#C2C8E4] bg-[#EEF0FA] text-[#28345E] font-medium hover:bg-[#E1E5F5]'
+              : active
+              ? 'bg-[#3D2417] text-[#FFFDF9] font-medium'
+              : 'text-[#5C4334] hover:bg-[#F3ECE1] hover:text-[#2A1810]';
+
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelect(item.id)}
-                className={`w-full flex items-center gap-2.5 rounded-xs px-3 py-2 text-[13px] transition-colors text-right whitespace-nowrap ${
-                  active
-                    ? 'bg-[#3D2417] text-[#FFFDF9] font-medium'
-                    : 'text-[#5C4334] hover:bg-[#F3ECE1] hover:text-[#2A1810]'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
+              <React.Fragment key={item.id}>
+                {isGuide && <div className="my-1.5 border-t border-[#EFE6D8]" aria-hidden="true" />}
+                <button
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  className={`w-full flex items-center gap-2.5 rounded-xs px-3 py-2 text-[13px] transition-colors text-right whitespace-nowrap ${itemColorClass}`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              </React.Fragment>
             );
           })}
         </nav>
 
         <div className="p-2.5 border-t border-[#EFE6D8] space-y-1.5">
-          <div className="rounded-xs bg-[#F3ECE1] p-1 grid grid-cols-2 gap-1 text-xs">
-            <button
-              type="button"
-              onClick={() => void switchMode(WorkspaceMode.REAL)}
-              className={`rounded-xs py-1.5 font-medium transition-colors ${
-                mode === WorkspaceMode.REAL
-                  ? 'bg-[#FFFDF9] text-[#3D2417] shadow-xs'
-                  : 'text-[#7C6556] hover:text-[#2A1810]'
-              }`}
-            >
-              داده واقعی
-            </button>
-            <button
-              type="button"
-              onClick={() => void switchMode(WorkspaceMode.DEMO)}
-              className={`rounded-xs py-1.5 font-medium transition-colors ${
-                mode === WorkspaceMode.DEMO
-                  ? 'bg-[#B86B2B] text-[#FFFDF9] shadow-xs'
-                  : 'text-[#7C6556] hover:text-[#2A1810]'
-              }`}
-            >
-              محیط آزمایشی
-            </button>
-          </div>
+          {!demoPermanentlyEnded ? (
+            <div className="rounded-xs bg-[#F3ECE1] p-1 grid grid-cols-2 gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => void switchMode(WorkspaceMode.REAL)}
+                className={`rounded-xs py-1.5 font-medium transition-colors ${
+                  mode === WorkspaceMode.REAL
+                    ? 'bg-[#FFFDF9] text-[#3D2417] shadow-xs'
+                    : 'text-[#7C6556] hover:text-[#2A1810]'
+                }`}
+              >
+                داده واقعی
+              </button>
+              <button
+                type="button"
+                onClick={() => void switchMode(WorkspaceMode.DEMO)}
+                className={`rounded-xs py-1.5 font-medium transition-colors ${
+                  mode === WorkspaceMode.DEMO
+                    ? 'bg-[#B86B2B] text-[#FFFDF9] shadow-xs'
+                    : 'text-[#7C6556] hover:text-[#2A1810]'
+                }`}
+              >
+                محیط آزمایشی
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xs border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-medium text-emerald-900 text-center">
+              محیط عملیاتی: داده واقعی کارگاه
+            </div>
+          )}
           {hasPasswordConfigured && (
             <button
               type="button"
@@ -189,8 +214,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton />
+            <InstallShareButton />
             <button
               type="button"
               onClick={() => void toggleCurrencyDisplay()}
@@ -263,16 +289,26 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = activeModule === item.id;
+                const isGuide = item.id === 'guide';
+                const isAbout = item.id === 'about';
+                const mobileColorClass = isGuide
+                  ? active
+                    ? 'border-[#164A3E] bg-[#164A3E] text-[#FFFDF9]'
+                    : 'border-[#A9D1C4] bg-[#EAF5F1] text-[#164A3E]'
+                  : isAbout
+                  ? active
+                    ? 'border-[#28345E] bg-[#28345E] text-[#FFFDF9]'
+                    : 'border-[#C2C8E4] bg-[#EEF0FA] text-[#28345E]'
+                  : active
+                  ? 'border-[#3D2417] bg-[#3D2417] text-[#FFFDF9]'
+                  : 'border-[#E5D9C8] bg-[#FAF6F0] text-[#2A1810]';
+
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleSelect(item.id)}
-                    className={`flex items-center gap-2 rounded-xs border p-2.5 text-xs font-medium text-right min-h-[44px] ${
-                      active
-                        ? 'border-[#3D2417] bg-[#3D2417] text-[#FFFDF9]'
-                        : 'border-[#E5D9C8] bg-[#FAF6F0] text-[#2A1810]'
-                    }`}
+                    className={`flex items-center gap-2 rounded-xs border p-2.5 text-xs font-medium text-right min-h-[44px] ${mobileColorClass}`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
@@ -280,36 +316,44 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 );
               })}
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-[#EFE6D8]">
-              <button
-                type="button"
-                onClick={() => {
-                  void switchMode(WorkspaceMode.REAL);
-                  setMobileMenuOpen(false);
-                }}
-                className={`rounded-xs py-2 text-xs font-medium border ${
-                  mode === WorkspaceMode.REAL
-                    ? 'bg-[#3D2417] text-[#FFFDF9] border-[#3D2417]'
-                    : 'bg-[#FFFDF9] text-[#5C4334] border-[#E5D9C8]'
-                }`}
-              >
-                داده واقعی کارگاه
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void switchMode(WorkspaceMode.DEMO);
-                  setMobileMenuOpen(false);
-                }}
-                className={`rounded-xs py-2 text-xs font-medium border ${
-                  mode === WorkspaceMode.DEMO
-                    ? 'bg-[#B86B2B] text-[#FFFDF9] border-[#B86B2B]'
-                    : 'bg-[#FFFDF9] text-[#5C4334] border-[#E5D9C8]'
-                }`}
-              >
-                محیط آزمایشی
-              </button>
-            </div>
+            {!demoPermanentlyEnded ? (
+              <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-[#EFE6D8]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void switchMode(WorkspaceMode.REAL);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`rounded-xs py-2 text-xs font-medium border ${
+                    mode === WorkspaceMode.REAL
+                      ? 'bg-[#3D2417] text-[#FFFDF9] border-[#3D2417]'
+                      : 'bg-[#FFFDF9] text-[#5C4334] border-[#E5D9C8]'
+                  }`}
+                >
+                  داده واقعی کارگاه
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void switchMode(WorkspaceMode.DEMO);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`rounded-xs py-2 text-xs font-medium border ${
+                    mode === WorkspaceMode.DEMO
+                      ? 'bg-[#B86B2B] text-[#FFFDF9] border-[#B86B2B]'
+                      : 'bg-[#FFFDF9] text-[#5C4334] border-[#E5D9C8]'
+                  }`}
+                >
+                  محیط آزمایشی
+                </button>
+              </div>
+            ) : (
+              <div className="pt-2.5 border-t border-[#EFE6D8]">
+                <div className="rounded-xs border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-medium text-emerald-900 text-center">
+                  محیط عملیاتی فعال: داده واقعی کارگاه
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

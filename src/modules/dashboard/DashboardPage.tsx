@@ -35,6 +35,7 @@ export const DashboardPage: React.FC = () => {
     customers,
     settings,
     mode,
+    demoPermanentlyEnded,
     switchMode,
     setActiveModule,
   } = useWorkshop();
@@ -341,18 +342,16 @@ export const DashboardPage: React.FC = () => {
           <div className="space-y-1.5">
             <h2 className="text-lg font-bold text-[#3D2417]">به کارگاه شیرینی‌یار خوش آمدید</h2>
             <p className="text-xs text-[#5C4334] leading-relaxed max-w-3xl">
-              در محیط «داده واقعی کارگاه» هنوز اطلاعاتی ثبت نشده است. هیچ عدد ساختگی در داشبورد نمایش داده نمی‌شود؛ می‌توانید اولین ماده اولیه یا سفارش خود را ثبت کنید یا برای بررسی امکانات به محیط آزمایشی بروید.
+              {demoPermanentlyEnded
+                ? 'در محیط «داده واقعی کارگاه» هنوز اطلاعاتی ثبت نشده است. هیچ عدد ساختگی در داشبورد نمایش داده نمی‌شود؛ می‌توانید از دسترسی‌های سریع زیر اولین ماده اولیه، محصول یا سفارش واقعی خود را ثبت کنید.'
+                : 'در محیط «داده واقعی کارگاه» هنوز اطلاعاتی ثبت نشده است. هیچ عدد ساختگی در داشبورد نمایش داده نمی‌شود؛ می‌توانید اولین ماده اولیه یا سفارش خود را ثبت کنید یا برای بررسی امکانات به محیط آزمایشی بروید.'}
             </p>
           </div>
-          <div
-            className={`pt-3 border-t border-[#EFE6D8] grid grid-cols-1 gap-2.5 ${
-              mode === WorkspaceMode.REAL ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-            }`}
-          >
+          <div className="pt-3 border-t border-[#EFE6D8] grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-stretch">
             <button
               type="button"
               onClick={() => setActiveModule('materials')}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xs bg-[#3D2417] px-3.5 py-2 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] whitespace-nowrap"
+              className="press-tile w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xs bg-[#3D2417] px-4 py-2.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] whitespace-nowrap"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span>ثبت اولین ماده اولیه</span>
@@ -360,18 +359,27 @@ export const DashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveModule('orders')}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3.5 py-2 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8] whitespace-nowrap"
+              className="press-tile w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-4 py-2.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8] whitespace-nowrap"
             >
               <ShoppingBag className="w-4 h-4 shrink-0" />
               <span>ثبت سفارش جدید</span>
             </button>
-            {mode === WorkspaceMode.REAL && (
+            {mode === WorkspaceMode.REAL && !demoPermanentlyEnded ? (
               <button
                 type="button"
                 onClick={() => void switchMode(WorkspaceMode.DEMO)}
-                className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xs border border-[#C89B3C] bg-[#FFFDF9] px-3.5 py-2 text-xs font-medium text-[#B86B2B] hover:bg-[#FAF6F0] whitespace-nowrap"
+                className="press-tile w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xs border border-[#C89B3C] bg-[#FFFDF9] px-4 py-2.5 text-xs font-medium text-[#B86B2B] hover:bg-[#FAF6F0] whitespace-nowrap"
               >
                 <span>ورود به محیط آزمایشی</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveModule('products')}
+                className="press-tile w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xs border border-[#C89B3C] bg-[#FFFDF9] px-4 py-2.5 text-xs font-medium text-[#3D2417] hover:bg-[#FAF6F0] whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 shrink-0 text-[#B86B2B]" />
+                <span>تعریف محصول و دستور</span>
               </button>
             )}
           </div>
@@ -382,6 +390,34 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-3">
+      {/* 0. Quick Access 3-Button Aligned Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveModule('orders')}
+          className="press-tile min-h-[40px] rounded-xs bg-[#3D2417] px-3 py-2 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] flex items-center justify-center gap-2 whitespace-nowrap"
+        >
+          <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+          <span>سفارش‌ها و ثبت سفارش</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveModule('purchases')}
+          className="press-tile min-h-[40px] rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#3D2417] hover:bg-[#F3ECE1] flex items-center justify-center gap-2 whitespace-nowrap"
+        >
+          <ShoppingCart className="w-3.5 h-3.5 shrink-0 text-[#B86B2B]" />
+          <span>خرید مواد و برآورد صف</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveModule('materials')}
+          className="press-tile min-h-[40px] rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#3D2417] hover:bg-[#F3ECE1] flex items-center justify-center gap-2 whitespace-nowrap"
+        >
+          <Plus className="w-3.5 h-3.5 shrink-0 text-[#B86B2B]" />
+          <span>انبار مواد اولیه</span>
+        </button>
+      </div>
+
       {/* 1. TOP Low Stock Alert Panel with Rich Details */}
       {metrics.lowStockDetails.length > 0 ? (
         <section className="rounded-sm border border-amber-400/70 bg-[#FFFDF9] p-3 space-y-2.5">

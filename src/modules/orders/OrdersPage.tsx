@@ -337,120 +337,66 @@ export const OrdersPage: React.FC = () => {
         />
       ) : (
         <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] overflow-hidden no-print">
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs sm:text-sm">
-              <thead className="bg-[#F3ECE1] text-xs font-semibold text-[#5C4334]">
-                <tr>
-                  <th className="px-3 py-2.5">شماره</th>
-                  <th className="px-3 py-2.5">مشتری و اقلام</th>
-                  <th className="px-3 py-2.5">تحویل</th>
-                  <th className="px-3 py-2.5">وضعیت</th>
-                  <th className="px-3 py-2.5">مبلغ کل</th>
-                  <th className="px-3 py-2.5">وصولی / مانده</th>
-                  <th className="px-3 py-2.5">عملیات</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EFE6D8]">
-                {filteredOrders.map((o) => {
-                  const cust = customers.find((c) => c.id === o.customerId);
-                  const ordPay = payments.filter((p) => p.orderId === o.id);
-                  const paySum = summarizeOrderPayments(o.totalAmountRials, ordPay);
-                  return (
-                    <tr key={o.id} className="hover:bg-[#FAF6F0]/80">
-                      <td className="px-3 py-2.5 tabular-nums font-bold text-[#3D2417]">
-                        {toPersianDigits(o.orderNumber)}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="font-medium text-[#2A1810]">{cust?.name ?? 'مشتری'}</div>
-                        <div className="text-[11px] text-[#7C6556] truncate max-w-[230px]">
-                          {o.items.map((i) => `${i.productName} (×${formatNumberFa(i.quantity, 0)})`).join('، ')}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 tabular-nums text-xs text-[#5C4334]">
-                        {formatJalaliDate(o.deliveryDate)}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs font-medium">
+          <table className="w-full table-fixed text-right text-xs sm:text-sm">
+            <thead className="bg-[#F3ECE1] text-[11px] sm:text-xs font-semibold text-[#5C4334]">
+              <tr>
+                <th className="w-20 sm:w-28 px-2.5 sm:px-3 py-2.5">شماره</th>
+                <th className="w-28 sm:w-44 px-2.5 sm:px-3 py-2.5">مشتری</th>
+                <th className="px-2.5 sm:px-3 py-2.5">اقلام سفارش</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EFE6D8]">
+              {filteredOrders.map((o) => {
+                const cust = customers.find((c) => c.id === o.customerId);
+                const openOrderDetail = () => {
+                  setSelectedOrderId(o.id);
+                  setActualCostInput(o.actualProductionCostRials ?? '');
+                };
+                return (
+                  <tr
+                    key={o.id}
+                    onClick={openOrderDetail}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openOrderDetail();
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    title="برای مشاهده جزئیات کامل، مبالغ و عملیات سفارش کلیک کنید"
+                    className="press-tile cursor-pointer hover:bg-[#FAF6F0] active:bg-[#F3ECE1] transition-colors"
+                  >
+                    <td className="px-2.5 sm:px-3 py-2.5 tabular-nums font-bold text-[#3D2417] align-top">
+                      <div className="flex items-center gap-1.5">
                         <span
-                          className={
+                          className={`w-2 h-2 rounded-full shrink-0 ${
                             o.status === OrderStatus.CANCELLED
-                              ? 'text-red-700'
+                              ? 'bg-red-600'
                               : o.status === OrderStatus.DELIVERED
-                              ? 'text-emerald-800'
-                              : 'text-[#B86B2B]'
-                          }
-                        >
-                          {ORDER_STATUS_LABELS_FA[o.status]}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 font-semibold">
-                        <MoneyDisplay rials={o.totalAmountRials} />
-                      </td>
-                      <td className="px-3 py-2.5 text-xs">
-                        <div className="text-emerald-800">
-                          وصول: <MoneyDisplay rials={paySum.netCollectedRials} />
-                        </div>
-                        <div className="text-[#7C6556]">
-                          مانده: <MoneyDisplay rials={paySum.remainingBalanceRials} />
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedOrderId(o.id);
-                              setActualCostInput(o.actualProductionCostRials ?? '');
-                            }}
-                            className="font-semibold text-[#3D2417] hover:underline"
-                          >
-                            جزئیات
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => triggerPrint(o, o.status === OrderStatus.DELIVERED || o.status === OrderStatus.READY_FOR_DELIVERY ? 'INVOICE' : 'PROFORMA')}
-                            className="text-[#5C4334] hover:text-[#3D2417] hover:underline"
-                            title="چاپ مستقیم"
-                          >
-                            چاپ
-                          </button>
-                          {(o.status === OrderStatus.DRAFT || o.status === OrderStatus.REGISTERED) && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => openEditDraft(o)}
-                                className="text-[#5C4334] hover:underline"
-                              >
-                                ویرایش
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleConfirmOrder(o.id)}
-                                className="text-[#B86B2B] font-medium hover:underline"
-                              >
-                                تأیید نهایی
-                              </button>
-                            </>
-                          )}
-                          {o.status !== OrderStatus.CANCELLED && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuickPayOrder(o);
-                                setQuickPayAmount(paySum.remainingBalanceRials || '0');
-                                setQuickPayType(PaymentType.PAYMENT);
-                              }}
-                              className="text-emerald-800 hover:underline"
-                            >
-                              ثبت پرداخت
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                              ? 'bg-emerald-600'
+                              : 'bg-[#B86B2B]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{toPersianDigits(o.orderNumber)}</span>
+                      </div>
+                    </td>
+                    <td className="px-2.5 sm:px-3 py-2.5 font-medium text-[#2A1810] align-top">
+                      <div className="truncate">{cust?.name ?? 'مشتری'}</div>
+                    </td>
+                    <td className="px-2.5 sm:px-3 py-2.5 text-[11px] sm:text-xs text-[#5C4334] align-top">
+                      <div className="line-clamp-2 leading-relaxed">
+                        {o.items.map((i) => `${i.productName} (×${formatNumberFa(i.quantity, 0)})`).join('، ')}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="px-3 py-1.5 border-t border-[#EFE6D8] bg-[#FAF6F0]/60 text-[11px] text-[#7C6556]">
+            برای مشاهده تاریخ تحویل، وضعیت، مبلغ کل، بیعانه، مانده حساب و عملیات، روی ردیف سفارش کلیک کنید.
           </div>
         </div>
       )}
@@ -680,6 +626,19 @@ export const OrdersPage: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {(selectedOrder.status === OrderStatus.DRAFT ||
+                    selectedOrder.status === OrderStatus.REGISTERED) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrderId(null);
+                        openEditDraft(selectedOrder);
+                      }}
+                      className="rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+                    >
+                      ویرایش سفارش
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => triggerPrint(selectedOrder, 'PROFORMA')}
@@ -711,6 +670,54 @@ export const OrdersPage: React.FC = () => {
                     </button>
                   )}
                 </div>
+              </div>
+
+              {/* Order Line Items Breakdown inside Modal */}
+              <div className="rounded-sm border border-[#E5D9C8] bg-[#FAF6F0] p-3 space-y-2 text-xs">
+                <div className="font-bold text-[#3D2417]">اقلام سفارش</div>
+                <div className="divide-y divide-[#EFE6D8] bg-[#FFFDF9] rounded-xs border border-[#EFE6D8]">
+                  {selectedOrder.items.map((item) => (
+                    <div key={item.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-medium text-[#2A1810]">
+                        {item.productName}{' '}
+                        <span className="text-[#7C6556] tabular-nums">
+                          (×{formatNumberFa(item.quantity, 0)})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 tabular-nums text-[#5C4334]">
+                        <span>
+                          فی: <MoneyDisplay rials={item.unitSellingPriceRials} />
+                        </span>
+                        <span className="font-bold text-[#3D2417]">
+                          جمع: <MoneyDisplay rials={item.lineTotalRials} />
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {(d(selectedOrder.discountRials).gt(0) ||
+                  d(selectedOrder.deliveryFeeRials).gt(0) ||
+                  d(selectedOrder.commissionRials).gt(0) ||
+                  selectedOrder.notes) && (
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#5C4334] pt-1">
+                    {d(selectedOrder.discountRials).gt(0) && (
+                      <span>
+                        تخفیف: <MoneyDisplay rials={selectedOrder.discountRials} />
+                      </span>
+                    )}
+                    {d(selectedOrder.deliveryFeeRials).gt(0) && (
+                      <span>
+                        هزینه ارسال: <MoneyDisplay rials={selectedOrder.deliveryFeeRials} />
+                      </span>
+                    )}
+                    {d(selectedOrder.commissionRials).gt(0) && (
+                      <span>
+                        پورسانت: <MoneyDisplay rials={selectedOrder.commissionRials} />
+                      </span>
+                    )}
+                    {selectedOrder.notes && <span>توضیح: {selectedOrder.notes}</span>}
+                  </div>
+                )}
               </div>
 
               {/* Status Workflow Buttons */}
