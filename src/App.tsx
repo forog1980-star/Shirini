@@ -13,6 +13,7 @@ import { PricingPage } from './modules/pricing/PricingPage.tsx';
 import { ExpensesPage } from './modules/expenses/ExpensesPage.tsx';
 import { PaymentsPage } from './modules/payments/PaymentsPage.tsx';
 import { ReportsPage } from './modules/reports/ReportsPage.tsx';
+import { StimulsoftExcelPage } from './modules/exports/index.ts';
 import { SettingsPage } from './modules/settings/SettingsPage.tsx';
 import { AboutPage } from './modules/about/index.ts';
 import { GuidePage } from './modules/guide/index.ts';
@@ -43,6 +44,8 @@ const ModuleRouter: React.FC = () => {
       return <PaymentsPage />;
     case 'reports':
       return <ReportsPage />;
+    case 'exports':
+      return <StimulsoftExcelPage />;
     case 'settings':
       return <SettingsPage />;
     case 'guide':

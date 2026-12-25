@@ -7,11 +7,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   DEFAULT_PRODUCTION_QUEUE_STATUSES,
   EXTENDED_PRODUCTION_QUEUE_STATUSES,
+  analyzeDashboardLowStock,
+  buildCustomerAgingReport,
   buildDeliveredOrdersPnlReport,
+  buildWeeklyOrdersChartSeries,
   estimatePurchaseSuggestions,
+  getUnitLabelFa,
 } from '../src/lib/finance/index.ts';
 import { CREATOR_INFO, AboutPage } from '../src/modules/about/index.ts';
+import { buildExcelXmlString, buildOrdersExcelDataset } from '../src/services/exportService.ts';
 import {
+  CurrencyDisplay,
   Customer,
   Material,
   MaterialPriceMethod,
@@ -293,11 +299,43 @@ test('Purchase estimator: converts primary shortfall to PACK purchase unit and c
 
   assert.equal(res.urgentCount, 0);
   assert.equal(res.bufferCount, 1);
+  assert.equal(res.missingPriceCount, 0);
+  assert.equal(res.missingRecipeItemsCount, 0);
   const sug = res.suggestions[0];
   assert.equal(sug.priority, 'BUFFER');
+  assert.equal(sug.remainingAfterQueuePrimary, '5');
   assert.equal(sug.recommendedBuyPrimary, '5');
   assert.equal(sug.recommendedBuyPurchaseUnit, '0.5');
   assert.equal(sug.estimatedCostRials, '500000');
+
+  // Missing price + missing recipe warning counters check
+  const noPriceMat: Material = { ...flour, id: 'mat_noprice', currentStock: '0', minimumStock: '2' };
+  const noRecipeProd: Product = { ...cakeProduct, id: 'prod_norec', defaultRecipeId: '' };
+  const unpricedOrder: Order = {
+    ...makeOrder('o_missing', 'SY-1011', OrderStatus.DRAFT, 2, false),
+    items: [
+      {
+        id: 'oi_missing',
+        productId: noRecipeProd.id,
+        productName: 'محصول بدون دستور',
+        quantity: 2,
+        unitSellingPriceRials: '1000000',
+        lineTotalRials: '2000000',
+      },
+    ],
+  };
+  const warnRes = estimatePurchaseSuggestions({
+    orders: [unpricedOrder],
+    products: [noRecipeProd],
+    recipes: [],
+    materials: [noPriceMat],
+    purchases: [],
+    priceMethod: MaterialPriceMethod.WEIGHTED_AVERAGE,
+    includedStatuses: EXTENDED_PRODUCTION_QUEUE_STATUSES,
+    includeMinimumStockBuffer: true,
+  });
+  assert.equal(warnRes.missingPriceCount, 1);
+  assert.equal(warnRes.missingRecipeItemsCount, 1);
 });
 
 test('About Us module: exact required creator details, tel/mailto links, and full architectural independence', () => {
@@ -458,10 +496,12 @@ test('Delivered orders detailed P&L report: delivery date range, actual vs snaps
   // Row 1 checks (ACTUAL cost + partial collection minus refund)
   const r1 = report.rows[0];
   assert.equal(r1.orderNumber, 'SY-2001');
+  assert.equal(r1.itemsSummary, 'کیک اسفنجی (×2)');
   assert.equal(r1.costSource, 'ACTUAL');
   assert.equal(r1.effectiveProductionCostRials, '3000000');
   assert.equal(r1.costVarianceRials, '500000');
   assert.equal(r1.finalProfitRials, '2500000');
+  assert.equal(r1.realizedProfitRials, '1300000'); // collected 4,500,000 - actual cost 3,000,000 - commission 200,000
   assert.equal(r1.isLoss, false);
   assert.equal(r1.netCollectedRials, '4500000'); // 5,000,000 - 500,000 refund (voided ignored)
   assert.equal(r1.remainingBalanceRials, '1350000'); // 5,850,000 - 4,500,000
@@ -469,8 +509,10 @@ test('Delivered orders detailed P&L report: delivery date range, actual vs snaps
   // Row 2 checks (SNAPSHOT cost, loss order)
   const r2 = report.rows[1];
   assert.equal(r2.orderNumber, 'SY-2002');
+  assert.equal(r2.itemsSummary, 'پای سیب (×1)');
   assert.equal(r2.costSource, 'SNAPSHOT');
   assert.equal(r2.finalProfitRials, '-500000');
+  assert.equal(r2.realizedProfitRials, '-4500000'); // 0 collected - 4,500,000 snapshot cost
   assert.equal(r2.isLoss, true);
 
   // Summary Totals checks
@@ -478,7 +520,9 @@ test('Delivered orders detailed P&L report: delivery date range, actual vs snaps
   assert.equal(report.summary.sellingExpensesRials, '500000');
   assert.equal(report.summary.netRevenueRials, '9500000');
   assert.equal(report.summary.totalProductionCostRials, '7500000');
+  assert.equal(report.summary.totalCostVarianceRials, '500000');
   assert.equal(report.summary.finalProfitRials, '2000000'); // 2,500,000 - 500,000
+  assert.equal(report.summary.totalRealizedProfitRials, '-3200000'); // 1,300,000 - 4,500,000
   assert.equal(report.summary.netCollectedRials, '4500000');
   assert.equal(report.summary.remainingBalanceRials, '5350000');
 
@@ -505,4 +549,212 @@ test('UI regression: scroll-to-top button is circular arrow-only and back button
   assert.equal(dataState.includes('<span>به سمت بالا</span>'), false);
   assert.equal(dataState.includes('ArrowRight'), false);
 });
+
+test('Dashboard low-stock alert: detects queue shortage even above minimumStock and breaks down per-order consumption', () => {
+  // Flour has currentStock = 8 kg (> minimumStock = 5 kg), yet open queue needs 9 kg (3 kg + 6 kg) => queue_shortage (-1 kg after queue)!
+  const flourAboveMin: Material = { ...flour, currentStock: '8', minimumStock: '5' };
+  const sufficientBoxes: Material = { ...boxes, currentStock: '100', minimumStock: '10' };
+
+  const orders: Order[] = [
+    makeOrder('d_o1', 'SY-3001', OrderStatus.CONFIRMED, 2, true), // 3 kg flour (3000 g)
+    makeOrder('d_o2', 'SY-3002', OrderStatus.IN_PRODUCTION, 4, true), // 6 kg flour (6000 g)
+    makeOrder('d_o3', 'SY-3003', OrderStatus.DELIVERED, 2, true), // delivered: counted in totalConsumed, NOT committed
+    makeOrder('d_o4', 'SY-3004', OrderStatus.CANCELLED, 5, true), // cancelled: ignored completely
+  ];
+
+  const alerts = analyzeDashboardLowStock({
+    orders,
+    products: [cakeProduct],
+    recipes: [cakeRecipe],
+    materials: [flourAboveMin, sufficientBoxes],
+    purchases,
+    priceMethod: MaterialPriceMethod.WEIGHTED_AVERAGE,
+    getUnitLabelFa,
+  });
+
+  // Boxes have 100 >= 10 and 100 - 6 = 94 > 10, so excluded. Flour must appear!
+  assert.equal(alerts.length, 1);
+  const f = alerts[0];
+  assert.equal(f.material.id, flourAboveMin.id);
+  assert.equal(f.isBelowMinimum, false);
+  assert.equal(f.isQueueShortage, true);
+  assert.equal(f.severity, 'queue_shortage');
+  assert.equal(f.committedPrimary, '9');
+  assert.equal(f.committedConsumption, '9000');
+  assert.equal(f.afterQueuePrimary, '-1');
+  assert.equal(f.totalNeedWithOrdersPrimary, '6'); // 5 min + 9 queue - 8 current = 6 kg
+  assert.equal(f.totalConsumedPrimary, '12'); // 3 + 6 + 3 (delivered)
+  assert.equal(f.committedOrderBreakdowns.length, 2);
+  assert.equal(f.committedOrderBreakdowns[0].orderNumber, 'SY-3001');
+  assert.equal(f.committedOrderBreakdowns[0].qtyConsumption, '3000');
+  assert.equal(f.committedOrderBreakdowns[1].orderNumber, 'SY-3002');
+  assert.equal(f.committedOrderBreakdowns[1].qtyConsumption, '6000');
+  assert.equal(f.recipeUsages.length, 1);
+  assert.equal(f.recipeUsages[0].perUnitQty, '1500');
+});
+
+test('Weekly Orders Recharts series: groups active orders into Iranian Sat-Fri weeks, converts Toman, and ignores cancelled orders', () => {
+  // 2026-04-17 is Friday (end of Sat 2026-04-11 .. Fri 2026-04-17 week)
+  const w1Order = { ...makeOrder('wk_1', 'SY-4001', OrderStatus.DELIVERED, 1, true), orderDate: '2026-04-06', deliveryDate: '2026-04-07' }; // previous week (Sat Apr 4 - Fri Apr 10)
+  const w2Order = { ...makeOrder('wk_2', 'SY-4002', OrderStatus.CONFIRMED, 2, true), orderDate: '2026-04-12', deliveryDate: '2026-04-15' }; // current week (Sat Apr 11 - Fri Apr 17)
+  const w2Cancelled = { ...makeOrder('wk_3', 'SY-4003', OrderStatus.CANCELLED, 5, true), orderDate: '2026-04-13', deliveryDate: '2026-04-15' };
+
+  const series = buildWeeklyOrdersChartSeries({
+    orders: [w1Order, w2Order, w2Cancelled],
+    payments: [],
+    asOfDate: '2026-04-17',
+    currencyDisplay: CurrencyDisplay.TOMAN,
+    weeksCount: 4,
+  });
+
+  assert.equal(series.length, 4);
+  const prevWeek = series[2];
+  const currWeek = series[3];
+  assert.equal(prevWeek.weekStartIso, '2026-04-04');
+  assert.equal(prevWeek.weekEndIso, '2026-04-10');
+  assert.equal(prevWeek.orderCount, 1);
+  assert.equal(prevWeek.deliveredCount, 1);
+  assert.equal(prevWeek.salesRials, '4000000');
+  assert.equal(prevWeek.salesDisplay, 400000); // Toman
+
+  assert.equal(currWeek.weekStartIso, '2026-04-11');
+  assert.equal(currWeek.weekEndIso, '2026-04-17');
+  assert.equal(currWeek.orderCount, 1); // cancelled excluded
+  assert.equal(currWeek.deliveredCount, 0);
+  assert.equal(currWeek.salesRials, '8000000');
+  assert.equal(currWeek.salesDisplay, 800000);
+});
+
+test('Customer Aging Report: classifies 0-30, 30-50, 50-90, and >90 day receivables accurately', () => {
+  const customers: Customer[] = [
+    { id: 'c1', name: 'شیرینی‌پزی بهار', phone: '09121112233', address: '', notes: '', createdAt: baseTime, updatedAt: baseTime },
+    { id: 'c2', name: 'کافه گندم', phone: '09124445566', address: '', notes: '', createdAt: baseTime, updatedAt: baseTime },
+  ];
+
+  // asOfDate = 2026-05-01
+  const o0To30: Order = { ...makeOrder('ag_1', 'SY-5001', OrderStatus.DELIVERED, 1, true), customerId: 'c1', deliveryDate: '2026-04-20' }; // 11 days -> 0_30 (4,000,000)
+  const o30To50: Order = { ...makeOrder('ag_2', 'SY-5002', OrderStatus.DELIVERED, 2, true), customerId: 'c1', deliveryDate: '2026-03-22' }; // 40 days -> 30_50 (8,000,000 - 2,000,000 = 6,000,000)
+  const o50To90: Order = { ...makeOrder('ag_3', 'SY-5003', OrderStatus.DELIVERED, 1, true), customerId: 'c2', deliveryDate: '2026-02-20' }; // 70 days -> 50_90 (4,000,000)
+  const oOver90: Order = { ...makeOrder('ag_4', 'SY-5004', OrderStatus.DELIVERED, 1, true), customerId: 'c2', deliveryDate: '2026-01-10' }; // 111 days -> OVER_90 (4,000,000)
+  const oFullyPaid: Order = { ...makeOrder('ag_5', 'SY-5005', OrderStatus.DELIVERED, 1, true), customerId: 'c1', deliveryDate: '2026-03-20' }; // fully paid -> excluded
+
+  const payments: Payment[] = [
+    {
+      id: 'p_ag_2',
+      orderId: 'ag_2',
+      customerId: 'c1',
+      paymentDate: '2026-03-25',
+      amountRials: '2000000',
+      type: PaymentType.PAYMENT,
+      method: 'CARD',
+      referenceCode: '10',
+      notes: '',
+      isVoided: false,
+      createdAt: baseTime,
+    },
+    {
+      id: 'p_ag_5',
+      orderId: 'ag_5',
+      customerId: 'c1',
+      paymentDate: '2026-03-21',
+      amountRials: '4000000',
+      type: PaymentType.PAYMENT,
+      method: 'CASH',
+      referenceCode: '11',
+      notes: '',
+      isVoided: false,
+      createdAt: baseTime,
+    },
+  ];
+
+  const report = buildCustomerAgingReport({
+    orders: [o0To30, o30To50, o50To90, oOver90, oFullyPaid],
+    customers,
+    payments,
+    asOfDate: '2026-05-01',
+  });
+
+  assert.equal(report.summary.customersCount, 2);
+  assert.equal(report.summary.openOrdersCount, 4);
+  assert.equal(report.summary.ordersIn30To50Count, 1);
+  assert.equal(report.summary.bucket0To30Rials, '4000000');
+  assert.equal(report.summary.bucket30To50Rials, '6000000');
+  assert.equal(report.summary.bucket50To90Rials, '4000000');
+  assert.equal(report.summary.bucketOver90Rials, '4000000');
+  assert.equal(report.summary.totalRemainingRials, '18000000');
+
+  const c1Row = report.rows.find((r) => r.customerId === 'c1')!;
+  assert.equal(c1Row.bucket0To30Rials, '4000000');
+  assert.equal(c1Row.bucket30To50Rials, '6000000');
+  assert.equal(c1Row.maxAgeDays, 40);
+});
+
+test('Excel-only export helpers: generates RTL Persian SpreadsheetML and formats orders Excel dataset', () => {
+  const xml = buildExcelXmlString('سفارش‌ها', ['ستون۱', 'مبلغ'], [['تست & <کیک>', '800000']]);
+  assert.ok(xml.includes('ss:RightToLeft="1"'));
+  assert.ok(xml.includes('تست &amp; &lt;کیک&gt;'));
+  assert.ok(xml.includes('<Data ss:Type="Number">800000</Data>'));
+
+  const customers: Customer[] = [
+    { id: 'c1', name: 'قنادی گل', phone: '09120001122', address: '', notes: '', createdAt: baseTime, updatedAt: baseTime },
+  ];
+  const order = { ...makeOrder('xl_1', 'SY-6001', OrderStatus.CONFIRMED, 2, true), customerId: 'c1', notes: 'فوری، با کارت تبریک' };
+  const dataset = buildOrdersExcelDataset({
+    orders: [order],
+    customers,
+    payments: [],
+    currencyDisplay: CurrencyDisplay.TOMAN,
+    statusLabels: {
+      [OrderStatus.DRAFT]: 'پیش‌نویس',
+      [OrderStatus.REGISTERED]: 'ثبت‌شده',
+      [OrderStatus.CONFIRMED]: 'تأییدشده',
+      [OrderStatus.PENDING_PRODUCTION]: 'در انتظار تولید',
+      [OrderStatus.IN_PRODUCTION]: 'در حال تولید',
+      [OrderStatus.READY_FOR_DELIVERY]: 'آماده تحویل',
+      [OrderStatus.DELIVERED]: 'تحویل‌شده',
+      [OrderStatus.CANCELLED]: 'لغوشده',
+    },
+  });
+
+  assert.equal(dataset.headers[0], 'شماره سفارش');
+  assert.ok(dataset.headers.some((h) => h.includes('تومان')));
+  assert.equal(dataset.rows.length, 1);
+  assert.equal(dataset.rows[0][0], 'SY-6001');
+  assert.equal(dataset.rows[0][3], 'قنادی گل');
+  assert.equal(dataset.rows[0][5], 'تأییدشده');
+  assert.equal(dataset.rows[0][10], '800000'); // 8,000,000 Rials => 800,000 Toman
+  assert.equal(dataset.rows[0][12], '800000');
+});
+
+test('Cake app icon, Recharts chart, dedicated Stimulsoft Excel section, Excel-only exports, and Settings hub are wired cleanly', () => {
+  assert.equal(fs.existsSync(path.resolve('public/assets/aistudio/1798227948359_1625ecdb.jpg')), true);
+  assert.equal(fs.existsSync(path.resolve('public/pwa-192x192.png')), true);
+  assert.equal(fs.existsSync(path.resolve('public/pwa-512x512.png')), true);
+  assert.equal(fs.existsSync(path.resolve('public/pwa-maskable-512x512.png')), true);
+  assert.equal(fs.existsSync(path.resolve('public/apple-touch-icon.png')), true);
+
+  const indexHtml = fs.readFileSync(path.resolve('index.html'), 'utf8');
+  const dashboardSrc = fs.readFileSync(path.resolve('src/modules/dashboard/DashboardPage.tsx'), 'utf8');
+  const ordersSrc = fs.readFileSync(path.resolve('src/modules/orders/OrdersPage.tsx'), 'utf8');
+  const reportsSrc = fs.readFileSync(path.resolve('src/modules/reports/ReportsPage.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.resolve('src/modules/settings/SettingsPage.tsx'), 'utf8');
+  const appShellSrc = fs.readFileSync(path.resolve('src/layouts/AppShell.tsx'), 'utf8');
+  const exportsSrc = fs.readFileSync(path.resolve('src/modules/exports/StimulsoftExcelPage.tsx'), 'utf8');
+
+  assert.ok(indexHtml.includes('1798227948359_1625ecdb.jpg') && indexHtml.includes('pwa-192x192.png'));
+  assert.ok(dashboardSrc.includes('WeeklyOrdersRechartsChart'));
+  assert.ok(dashboardSrc.includes('1798227948359_1625ecdb.jpg'));
+  // Ensure Dashboard has zero exports, and Orders/Reports/Settings/Exports have zero CSV exports
+  assert.equal(/downloadExcelXml|downloadCsvFile|خروجی اکسل|خروجی CSV/.test(dashboardSrc), false);
+  assert.equal(/downloadCsvFile|خروجی CSV/.test(ordersSrc), false);
+  assert.equal(/downloadCsvFile|خروجی CSV|خروجی PDF/.test(reportsSrc), false);
+  assert.equal(/downloadCsvFile|خروجی CSV/.test(settingsSrc), false);
+  assert.ok(reportsSrc.includes('خروجی اکسل'));
+  assert.ok(appShellSrc.includes("id: 'exports'") && appShellSrc.includes('استیمول‌سافت'));
+  assert.ok(exportsSrc.includes('استیمول‌سافت') && exportsSrc.includes('خروجی اکسل') && exportsSrc.includes('downloadExcelXml'));
+  assert.ok(settingsSrc.includes('buildCustomerAgingReport') && settingsSrc.includes('۳۰ تا ۵۰ روز'));
+  assert.ok(settingsSrc.includes('QUICK_REPORT_LINKS') && settingsSrc.includes('APP_ICON_URL'));
+});
+
+
 

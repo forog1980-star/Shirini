@@ -12,7 +12,14 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'assets/aistudio/1798227948359_1625ecdb.jpg',
+        ],
         manifest: {
           id: '/',
           name: 'شیرینی‌یار — مدیریت کارگاه شیرینی‌پزی',
@@ -47,6 +54,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2,jpg}'],
           runtimeCaching: [
             {
@@ -106,7 +114,7 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'decimal.js'],
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'decimal.js', 'recharts'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

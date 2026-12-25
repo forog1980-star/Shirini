@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ClipboardList, Plus, Search, ShoppingCart } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ClipboardList, Plus, Search, ShoppingCart } from 'lucide-react';
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
 import { MaterialPriceMethod, UnitType } from '../../types/domain.ts';
 import {
@@ -34,6 +34,11 @@ export const PurchasesPage: React.FC = () => {
   const [priceMethodPreview, setPriceMethodPreview] = useState<MaterialPriceMethod>(
     settings.defaultMaterialPriceMethod
   );
+  useEffect(() => {
+    setPriceMethodPreview(settings.defaultMaterialPriceMethod);
+  }, [settings.defaultMaterialPriceMethod]);
+
+  const [selectedSuggestionId, setSelectedSuggestionId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
 
   const [materialId, setMaterialId] = useState('');
@@ -110,6 +115,11 @@ export const PurchasesPage: React.FC = () => {
     if (!onlyNeedsBuy) return procurement.suggestions;
     return procurement.suggestions.filter((s) => s.priority !== 'SUFFICIENT');
   }, [procurement.suggestions, onlyNeedsBuy]);
+
+  const selectedSuggestion = useMemo(
+    () => procurement.suggestions.find((s) => s.material.id === selectedSuggestionId) ?? null,
+    [procurement.suggestions, selectedSuggestionId]
+  );
 
   const openCreate = () => {
     if (materials.length === 0) {
@@ -326,6 +336,27 @@ export const PurchasesPage: React.FC = () => {
             </label>
           </div>
 
+          {(procurement.missingPriceCount > 0 || procurement.missingRecipeItemsCount > 0) && (
+            <div className="space-y-1.5">
+              {procurement.missingPriceCount > 0 && (
+                <div className="rounded-xs border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950 flex items-center gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  <span>
+                    برای {formatNumberFa(procurement.missingPriceCount, 0)} قلم پیشنهادی هنوز خرید قبلی ثبت نشده و هزینه آن در برآورد کل لحاظ نشده است.
+                  </span>
+                </div>
+              )}
+              {procurement.missingRecipeItemsCount > 0 && (
+                <div className="rounded-xs border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-900 flex items-center gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-700 shrink-0" />
+                  <span>
+                    {formatNumberFa(procurement.missingRecipeItemsCount, 0)} ردیف در سفارش‌های صف تولید بدون دستور ساخت (رسپی) است؛ مصرف مواد آن‌ها در این برآورد محاسبه نشده است.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {displayedSuggestions.length === 0 ? (
             <div className="rounded-xs border border-dashed border-[#D8C6AF] bg-[#FAF6F0]/60 px-3 py-4 text-center text-xs text-[#5C4334]">
               {procurement.queueOrdersCount === 0 && !includeMinBuffer
@@ -396,6 +427,11 @@ export const PurchasesPage: React.FC = () => {
                         <div className="font-bold text-[#B86B2B]">
                           {formatNumberFa(s.recommendedBuyPurchaseUnit, 2)} {purchaseLbl}
                         </div>
+                        {mat.primaryUnit !== mat.purchaseUnit && d(s.recommendedBuyPrimary).gt(0) && (
+                          <div className="text-[10px] text-[#7C6556]">
+                            ({formatNumberFa(s.recommendedBuyPrimary, 2)} {primaryLbl})
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -411,8 +447,17 @@ export const PurchasesPage: React.FC = () => {
                         </span>
                       </div>
                       {s.orderRefs.length > 0 && (
-                        <div className="text-[10px] text-[#7C6556] truncate">
-                          سفارش‌های صف: {s.orderRefs.map((o) => toPersianDigits(o.orderNumber)).join('، ')}
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-[#7C6556]">
+                          <span className="truncate">
+                            سفارش‌های صف: {s.orderRefs.map((o) => toPersianDigits(o.orderNumber)).join('، ')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSuggestionId(mat.id)}
+                            className="text-[#3D2417] font-semibold hover:underline shrink-0"
+                          >
+                            ریز مصرف ({formatNumberFa(s.orderRefs.length, 0)})
+                          </button>
                         </div>
                       )}
                     </div>
@@ -629,6 +674,93 @@ export const PurchasesPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </Dialog>
+
+      {/* Queue Material Breakdown Modal */}
+      <Dialog
+        open={Boolean(selectedSuggestion)}
+        onClose={() => setSelectedSuggestionId(null)}
+        title={selectedSuggestion ? `ریز نیاز صف تولید: ${selectedSuggestion.material.name}` : 'ریز نیاز صف تولید'}
+        maxWidthClass="max-w-lg"
+      >
+        {selectedSuggestion && (() => {
+          const mat = selectedSuggestion.material;
+          const primaryLbl = getUnitLabelFa(mat.primaryUnit, mat.customUnitLabel);
+          const consLbl = getUnitLabelFa(mat.consumptionUnit, mat.customUnitLabel);
+          const purchaseLbl = getUnitLabelFa(mat.purchaseUnit, mat.customUnitLabel);
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                  <div className="text-[11px] text-[#7C6556]">موجودی فعلی</div>
+                  <div className="font-bold text-[#3D2417] mt-0.5 tabular-nums">
+                    {formatNumberFa(selectedSuggestion.currentStockPrimary, 2)} {primaryLbl}
+                  </div>
+                </div>
+                <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                  <div className="text-[11px] text-[#7C6556]">جمع نیاز صف</div>
+                  <div className="font-bold text-[#3D2417] mt-0.5 tabular-nums">
+                    {formatNumberFa(selectedSuggestion.requiredForQueuePrimary, 2)} {primaryLbl}
+                  </div>
+                </div>
+                <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                  <div className="text-[11px] text-[#7C6556]">پیشنهاد خرید</div>
+                  <div className="font-bold text-[#B86B2B] mt-0.5 tabular-nums">
+                    {formatNumberFa(selectedSuggestion.recommendedBuyPurchaseUnit, 2)} {purchaseLbl}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-1.5">
+                <div className="font-bold text-[#3D2417]">مقدار مصرفی به تفکیک سفارش‌های صف</div>
+                <div className="divide-y divide-[#EFE6D8]">
+                  {selectedSuggestion.orderRefs.map((ref) => (
+                    <div key={ref.orderId} className="py-1.5 flex items-center justify-between gap-2 tabular-nums">
+                      <div>
+                        <span className="font-bold text-[#3D2417]">سفارش {toPersianDigits(ref.orderNumber)}</span>
+                        <span className="text-[11px] text-[#7C6556] mr-2">
+                          (تحویل: {formatJalaliDate(ref.deliveryDate)})
+                        </span>
+                      </div>
+                      <span className="font-semibold text-[#2A1810]">
+                        {formatNumberFa(ref.quantityConsumption, 1)} {consLbl}
+                        {mat.primaryUnit !== mat.consumptionUnit && (
+                          <span className="text-[10px] text-[#7C6556] mr-1">
+                            ({formatNumberFa(ref.quantityPrimary, 2)} {primaryLbl})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-[#EFE6D8]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSuggestionId(null)}
+                  className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3.5 py-1.5 text-xs font-medium text-[#3D2417]"
+                >
+                  بازگشت
+                </button>
+                {d(selectedSuggestion.recommendedBuyPurchaseUnit).gt(0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedSuggestion;
+                      setSelectedSuggestionId(null);
+                      openSuggestedPurchase(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xs bg-[#3D2417] px-3.5 py-1.5 text-xs font-medium text-[#FFFDF9]"
+                  >
+                    <ShoppingCart className="w-3.5 h-3.5" />
+                    ثبت خرید پیشنهادی
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </Dialog>
     </div>
   );

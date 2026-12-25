@@ -317,14 +317,16 @@ export const OrdersPage: React.FC = () => {
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateOrder}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xs bg-[#3D2417] px-3.5 py-2 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          ثبت سفارش جدید
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={openCreateOrder}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xs bg-[#3D2417] px-3.5 py-2 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221]"
+          >
+            <Plus className="w-4 h-4" />
+            ثبت سفارش جدید
+          </button>
+        </div>
       </div>
 
       {/* Orders List */}
@@ -996,7 +998,7 @@ export const OrdersPage: React.FC = () => {
             <div className="flex items-start justify-between gap-4 border-b-2 border-[#3D2417] pb-4 mb-4">
               <div className="flex items-center gap-3">
                 <img
-                  src={settings.logoDataUrl || '/icon.svg'}
+                  src={settings.logoDataUrl || '/assets/aistudio/1798227948359_1625ecdb.jpg'}
                   alt={settings.workshopName}
                   className="w-12 h-12 object-contain border border-[#D8C6AF] p-1"
                 />

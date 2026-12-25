@@ -36,6 +36,7 @@ export type ModuleId =
   | 'expenses'
   | 'payments'
   | 'reports'
+  | 'exports'
   | 'settings'
   | 'guide'
   | 'about';
@@ -54,6 +55,9 @@ interface WorkshopContextValue {
   endDemoAndStartReal: () => Promise<{ completedAt: string }>;
   activeModule: ModuleId;
   setActiveModule: (m: ModuleId) => void;
+  requestedReportType: string | null;
+  clearRequestedReportType: () => void;
+  openReport: (reportType: string) => void;
   canGoBack: boolean;
   goBack: () => void;
   repo: WorkshopRepository;
@@ -161,6 +165,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const [activeModule, setActiveModuleState] = useState<ModuleId>('dashboard');
   const [moduleHistory, setModuleHistory] = useState<ModuleId[]>([]);
+  const [requestedReportType, setRequestedReportType] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const setActiveModule = useCallback((next: ModuleId) => {
@@ -173,6 +178,18 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, []);
+
+  const clearRequestedReportType = useCallback(() => {
+    setRequestedReportType(null);
+  }, []);
+
+  const openReport = useCallback(
+    (reportType: string) => {
+      setRequestedReportType(reportType);
+      setActiveModule('reports');
+    },
+    [setActiveModule]
+  );
 
   const canGoBack = moduleHistory.length > 0 || activeModule !== 'dashboard';
 
@@ -397,6 +414,9 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     endDemoAndStartReal,
     activeModule,
     setActiveModule,
+    requestedReportType,
+    clearRequestedReportType,
+    openReport,
     canGoBack,
     goBack,
     repo,

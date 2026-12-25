@@ -4,11 +4,11 @@ import { AlertTriangle, CheckCircle2, Clock, Plus, ShoppingBag, ShoppingCart } f
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
 import { OrderStatus, WorkspaceMode } from '../../types/domain.ts';
 import {
+  analyzeDashboardLowStock,
+  buildWeeklyOrdersChartSeries,
   calculateOrderThreeProfits,
-  convertUnitQuantity,
   d,
   formatMoney,
-  getMaterialUnitPriceRials,
   getUnitLabelFa,
   summarizeOrderPayments,
 } from '../../lib/finance/index.ts';
@@ -21,7 +21,11 @@ import {
   todayIsoDate,
 } from '../../lib/dates/jalali.ts';
 import { formatNumberFa, toPersianDigits } from '../../lib/numbers/persian.ts';
-import { CostShareDonut, SimpleBarChart } from '../../components/Charts.tsx';
+import {
+  CostShareDonut,
+  SimpleBarChart,
+  WeeklyOrdersRechartsChart,
+} from '../../components/Charts.tsx';
 import { MoneyDisplay } from '../../components/MoneyDisplay.tsx';
 
 export const DashboardPage: React.FC = () => {
@@ -91,162 +95,15 @@ export const DashboardPage: React.FC = () => {
       }
     }
 
-    const openProductionStatuses = new Set<OrderStatus>([
-      OrderStatus.REGISTERED,
-      OrderStatus.CONFIRMED,
-      OrderStatus.PENDING_PRODUCTION,
-      OrderStatus.IN_PRODUCTION,
-    ]);
-
-    const lowStockDetails = materials
-      .filter((m) => m.active && d(m.currentStock).lte(d(m.minimumStock)))
-      .map((m) => {
-        const current = d(m.currentStock);
-        const min = d(m.minimumStock);
-        const deficit = Decimal.max(0, min.minus(current));
-        const ratio = min.gt(0) ? current.div(min).toNumber() : 0;
-        const unitPricePrimary = getMaterialUnitPriceRials(
-          m,
-          purchases,
-          settings.defaultMaterialPriceMethod,
-          m.primaryUnit
-        );
-
-        let committedPrimary = new Decimal(0);
-        let committedConsumption = new Decimal(0);
-        const committedOrderNumbers: string[] = [];
-
-        let totalConsumedPrimary = new Decimal(0);
-        let totalConsumedConsumption = new Decimal(0);
-
-        for (const o of activeOrders) {
-          let orderAddedCommitted = false;
-
-          if (o.snapshot?.itemMaterials) {
-            for (const im of o.snapshot.itemMaterials) {
-              if (im.materialId !== m.id) continue;
-              let qtyCons = d(im.consumedQuantity);
-              let qtyPrim = d(0);
-              try {
-                qtyCons = convertUnitQuantity(im.consumedQuantity, im.consumptionUnit, m.consumptionUnit, m);
-                qtyPrim = convertUnitQuantity(im.consumedQuantity, im.consumptionUnit, m.primaryUnit, m);
-              } catch {
-                qtyPrim = qtyCons;
-              }
-              totalConsumedConsumption = totalConsumedConsumption.plus(qtyCons);
-              totalConsumedPrimary = totalConsumedPrimary.plus(qtyPrim);
-
-              if (openProductionStatuses.has(o.status)) {
-                committedConsumption = committedConsumption.plus(qtyCons);
-                committedPrimary = committedPrimary.plus(qtyPrim);
-                orderAddedCommitted = true;
-              }
-            }
-          } else if (openProductionStatuses.has(o.status)) {
-            for (const item of o.items) {
-              const prod = products.find((p) => p.id === item.productId);
-              const rec =
-                recipes.find((r) => r.id === item.recipeId) ??
-                recipes.find((r) => r.id === prod?.defaultRecipeId) ??
-                recipes.find((r) => r.productId === item.productId && r.isActive);
-              if (!rec) continue;
-              const recYield = d(rec.yieldCount || 1);
-              for (const rItem of rec.items) {
-                if (rItem.materialId !== m.id) continue;
-                const rawQty = d(rItem.quantity).mul(item.quantity).div(recYield.gt(0) ? recYield : 1);
-                let qtyCons = rawQty;
-                let qtyPrim = rawQty;
-                try {
-                  qtyCons = convertUnitQuantity(rawQty, rItem.unit, m.consumptionUnit, m);
-                  qtyPrim = convertUnitQuantity(rawQty, rItem.unit, m.primaryUnit, m);
-                } catch {
-                  // fallback to raw quantity
-                }
-                committedConsumption = committedConsumption.plus(qtyCons);
-                committedPrimary = committedPrimary.plus(qtyPrim);
-                orderAddedCommitted = true;
-              }
-            }
-          }
-
-          if (orderAddedCommitted) {
-            committedOrderNumbers.push(o.orderNumber);
-          }
-        }
-
-        // Active recipes using this material
-        const recipeUsages: { productName: string; perBatchQty: string; perUnitQty: string; unitLabel: string }[] = [];
-        for (const p of products) {
-          const rec =
-            recipes.find((r) => r.id === p.defaultRecipeId) ??
-            recipes.find((r) => r.productId === p.id && r.isActive);
-          if (!rec) continue;
-          const matchingLines = rec.items.filter((it) => it.materialId === m.id);
-          if (matchingLines.length === 0) continue;
-
-          let batchQtyCons = new Decimal(0);
-          for (const line of matchingLines) {
-            try {
-              batchQtyCons = batchQtyCons.plus(convertUnitQuantity(line.quantity, line.unit, m.consumptionUnit, m));
-            } catch {
-              batchQtyCons = batchQtyCons.plus(d(line.quantity));
-            }
-          }
-          const perUnit = d(rec.yieldCount || 1).gt(0) ? batchQtyCons.div(d(rec.yieldCount || 1)) : batchQtyCons;
-          recipeUsages.push({
-            productName: p.name,
-            perBatchQty: batchQtyCons.toFixed(),
-            perUnitQty: perUnit.toFixed(),
-            unitLabel: getUnitLabelFa(m.consumptionUnit, m.customUnitLabel),
-          });
-        }
-
-        let currentInConsumption = current;
-        try {
-          currentInConsumption = convertUnitQuantity(current, m.primaryUnit, m.consumptionUnit, m);
-        } catch {
-          // keep primary
-        }
-
-        const totalNeedWithOrders = Decimal.max(0, min.plus(committedPrimary).minus(current));
-        const estimatedRestockBase = totalNeedWithOrders.gt(deficit) ? totalNeedWithOrders : deficit;
-        const estimatedRestockRials =
-          unitPricePrimary && estimatedRestockBase.gt(0)
-            ? unitPricePrimary.mul(estimatedRestockBase).toFixed()
-            : null;
-
-        const lastPurchase = purchases
-          .filter((p) => p.materialId === m.id)
-          .sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate))[0];
-
-        const severity: 'out' | 'critical' | 'low' = current.lte(0)
-          ? 'out'
-          : ratio <= 0.5
-          ? 'critical'
-          : 'low';
-
-        return {
-          material: m,
-          current,
-          currentInConsumption,
-          min,
-          deficit,
-          committedPrimary,
-          committedConsumption,
-          committedOrderNumbers,
-          totalConsumedPrimary,
-          totalConsumedConsumption,
-          totalNeedWithOrders,
-          recipeUsages,
-          ratio,
-          severity,
-          unitPricePrimary: unitPricePrimary ? unitPricePrimary.toFixed() : null,
-          estimatedRestockRials,
-          lastPurchaseDate: lastPurchase?.purchaseDate ?? null,
-          lastSupplier: lastPurchase?.supplier ?? null,
-        };
-      })
-      .sort((a, b) => a.ratio - b.ratio);
+    const lowStockDetails = analyzeDashboardLowStock({
+      orders,
+      products,
+      recipes,
+      materials,
+      purchases,
+      priceMethod: settings.defaultMaterialPriceMethod,
+      getUnitLabelFa,
+    });
 
     const upcomingOrders = activeOrders
       .filter((o) => o.status !== OrderStatus.DELIVERED)
@@ -335,17 +192,40 @@ export const DashboardPage: React.FC = () => {
       });
   }, [orders, settings.currencyDisplay]);
 
+  const weeklyOrdersSeries = useMemo(
+    () =>
+      buildWeeklyOrdersChartSeries({
+        orders,
+        payments,
+        asOfDate: today,
+        currencyDisplay: settings.currencyDisplay,
+        weeksCount: 8,
+      }),
+    [orders, payments, today, settings.currencyDisplay]
+  );
+
+  const dashboardIconSrc = settings.logoDataUrl || '/assets/aistudio/1798227948359_1625ecdb.jpg';
+
   if (orders.length === 0 && materials.length === 0) {
     return (
       <div className="space-y-3">
         <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 sm:p-5 space-y-4">
-          <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-[#3D2417]">به کارگاه شیرینی‌یار خوش آمدید</h2>
-            <p className="text-xs text-[#5C4334] leading-relaxed max-w-3xl">
-              {demoPermanentlyEnded
-                ? 'در محیط «داده واقعی کارگاه» هنوز اطلاعاتی ثبت نشده است. هیچ عدد ساختگی در داشبورد نمایش داده نمی‌شود؛ می‌توانید از دسترسی‌های سریع زیر اولین ماده اولیه، محصول یا سفارش واقعی خود را ثبت کنید.'
-                : 'در محیط «داده واقعی کارگاه» هنوز اطلاعاتی ثبت نشده است. هیچ عدد ساختگی در داشبورد نمایش داده نمی‌شود؛ می‌توانید اولین ماده اولیه یا سفارش خود را ثبت کنید یا برای بررسی امکانات به محیط آزمایشی بروید.'}
-            </p>
+          <div className="flex items-center gap-3.5">
+            <img
+              src={dashboardIconSrc}
+              alt={settings.workshopName}
+              className="w-14 h-14 rounded-full object-cover border border-[#E5D9C8] bg-white shrink-0"
+            />
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-[#3D2417]">
+                به {settings.workshopName} خوش آمدید
+              </h2>
+              <p className="text-xs text-[#5C4334] leading-relaxed max-w-3xl">
+                {demoPermanentlyEnded
+                  ? 'در محیط «داده واقعی کارگاه» هنوز اطلاعاتی ثبت نشده است. هیچ عدد ساختگی در داشبورد نمایش داده نمی‌شود؛ می‌توانید از دسترسی‌های سریع زیر اولین ماده اولیه، محصول یا سفارش واقعی خود را ثبت کنید.'
+                  : 'در محیط «داده واقعی کارگاه» هنوز اطلاعاتی ثبت نشده است. هیچ عدد ساختگی در داشبورد نمایش داده نمی‌شود؛ می‌توانید اولین ماده اولیه یا سفارش خود را ثبت کنید یا برای بررسی امکانات به محیط آزمایشی بروید.'}
+              </p>
+            </div>
           </div>
           <div className="pt-3 border-t border-[#EFE6D8] grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-stretch">
             <button
@@ -390,7 +270,30 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      {/* 0. Quick Access 3-Button Aligned Strip */}
+      {/* 0. Workshop Identity Banner with App Icon & Quick Access 3-Button Aligned Strip */}
+      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <img
+            src={dashboardIconSrc}
+            alt={settings.workshopName}
+            className="w-12 h-12 rounded-full object-cover border border-[#E5D9C8] bg-white shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[#3D2417] truncate">{settings.workshopName}</div>
+            <div className="text-[11px] text-[#7C6556] truncate">
+              نمای کلی کارگاه شیرینی‌یار · {formatJalaliDate(today, true)}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setActiveModule('settings')}
+          className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8] shrink-0"
+        >
+          تنظیمات و گزارش‌های سامانه
+        </button>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <button
           type="button"
@@ -418,17 +321,22 @@ export const DashboardPage: React.FC = () => {
         </button>
       </div>
 
-      {/* 1. TOP Low Stock Alert Panel with Rich Details */}
+      {/* 1. TOP Low Stock & Production Queue Shortage Alert Panel */}
       {metrics.lowStockDetails.length > 0 ? (
         <section className="rounded-sm border border-amber-400/70 bg-[#FFFDF9] p-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFE6D8]">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
               <h2 className="text-sm font-bold text-[#3D2417]">
-                هشدار کمبود مواد اولیه ({formatNumberFa(metrics.lowStockDetails.length, 0)} قلم زیر حد مجاز)
+                هشدار کمبود مواد اولیه و مصرف صف تولید ({formatNumberFa(metrics.lowStockDetails.length, 0)} قلم)
               </h2>
+              {metrics.lowStockDetails.some((i) => i.isQueueShortage) && (
+                <span className="rounded-xs border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-800">
+                  {formatNumberFa(metrics.lowStockDetails.filter((i) => i.isQueueShortage).length, 0)} قلم کسری فوری صف تولید
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setActiveModule('materials')}
@@ -442,7 +350,7 @@ export const DashboardPage: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221]"
               >
                 <ShoppingCart className="w-3.5 h-3.5" />
-                ثبت خرید فوری
+                برآورد و خرید فوری
               </button>
             </div>
           </div>
@@ -451,16 +359,18 @@ export const DashboardPage: React.FC = () => {
             {metrics.lowStockDetails.map((item) => {
               const {
                 material: m,
-                current,
-                currentInConsumption,
-                min,
-                deficit,
+                currentPrimary,
+                currentConsumption,
+                minimumPrimary,
                 committedPrimary,
                 committedConsumption,
-                committedOrderNumbers,
+                committedOrderBreakdowns,
                 totalConsumedConsumption,
-                totalNeedWithOrders,
+                afterQueuePrimary,
+                totalNeedWithOrdersPrimary,
+                recommendedBuyPurchaseUnit,
                 recipeUsages,
+                isBelowMinimum,
                 severity,
                 estimatedRestockRials,
                 lastPurchaseDate,
@@ -468,15 +378,27 @@ export const DashboardPage: React.FC = () => {
               } = item;
               const unitLabel = getUnitLabelFa(m.primaryUnit, m.customUnitLabel);
               const consUnitLabel = getUnitLabelFa(m.consumptionUnit, m.customUnitLabel);
+              const purchaseUnitLabel = getUnitLabelFa(m.purchaseUnit, m.customUnitLabel);
               const showConsCurrent = m.primaryUnit !== m.consumptionUnit;
+              const currentDec = d(currentPrimary);
+              const committedDec = d(committedPrimary);
+              const afterQueueDec = d(afterQueuePrimary);
+              const needTotalDec = d(totalNeedWithOrdersPrimary);
+              const recPurchaseDec = d(recommendedBuyPurchaseUnit);
+              const totalConsumedDec = d(totalConsumedConsumption);
+
               const severityText =
                 severity === 'out'
                   ? 'اتمام موجودی'
+                  : severity === 'queue_shortage'
+                  ? 'کمبود برای صف تولید'
                   : severity === 'critical'
                   ? 'کمبود بحرانی (زیر ۵۰٪)'
+                  : !isBelowMinimum
+                  ? 'کسری ذخیره پس از صف'
                   : 'زیر حداقل مجاز';
               const severityClass =
-                severity === 'out'
+                severity === 'out' || severity === 'queue_shortage'
                   ? 'text-red-800 border-red-300 bg-red-50/70'
                   : severity === 'critical'
                   ? 'text-red-700 border-amber-300 bg-amber-50/60'
@@ -504,25 +426,43 @@ export const DashboardPage: React.FC = () => {
                   <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-[#E5D9C8]/80 text-[11px] tabular-nums">
                     <div>
                       <div className="text-[#7C6556]">موجودی فعلی</div>
-                      <div className="font-bold text-red-700">
-                        {formatNumberFa(current.toFixed(), 2)} {unitLabel}
+                      <div className={`font-bold ${currentDec.lte(d(minimumPrimary)) ? 'text-red-700' : 'text-[#2A1810]'}`}>
+                        {formatNumberFa(currentPrimary, 2)} {unitLabel}
                       </div>
                       {showConsCurrent && (
                         <div className="text-[10px] text-[#7C6556]">
-                          ({formatNumberFa(currentInConsumption.toFixed(), 0)} {consUnitLabel})
+                          ({formatNumberFa(currentConsumption, 0)} {consUnitLabel})
                         </div>
                       )}
                     </div>
                     <div>
-                      <div className="text-[#7C6556]">حداقل مجاز</div>
-                      <div className="font-semibold text-[#3D2417]">
-                        {formatNumberFa(min.toFixed(), 2)} {unitLabel}
+                      <div className="text-[#7C6556]">مصرف صف تولید</div>
+                      <div className="font-bold text-[#3D2417]">
+                        {committedDec.gt(0)
+                          ? `${formatNumberFa(committedPrimary, 2)} ${unitLabel}`
+                          : `۰ ${unitLabel}`}
                       </div>
+                      {showConsCurrent && committedDec.gt(0) && (
+                        <div className="text-[10px] text-[#7C6556]">
+                          ({formatNumberFa(committedConsumption, 0)} {consUnitLabel})
+                        </div>
+                      )}
                     </div>
                     <div>
-                      <div className="text-[#7C6556]">کسری خرید</div>
-                      <div className="font-bold text-[#B86B2B]">
-                        {formatNumberFa(deficit.toFixed(), 2)} {unitLabel}
+                      <div className="text-[#7C6556]">مانده پس از صف</div>
+                      <div
+                        className={`font-bold ${
+                          afterQueueDec.lt(0)
+                            ? 'text-red-700'
+                            : afterQueueDec.lte(d(minimumPrimary))
+                            ? 'text-[#B86B2B]'
+                            : 'text-emerald-800'
+                        }`}
+                      >
+                        {formatNumberFa(afterQueuePrimary, 2)} {unitLabel}
+                      </div>
+                      <div className="text-[10px] text-[#7C6556]">
+                        حداقل: {formatNumberFa(minimumPrimary, 2)}
                       </div>
                     </div>
                   </div>
@@ -530,36 +470,54 @@ export const DashboardPage: React.FC = () => {
                   {/* Exact Consumption Quantities Breakdown */}
                   <div className="pt-1.5 border-t border-[#E5D9C8]/70 space-y-1 text-[11px] text-[#4B3629] tabular-nums">
                     <div className="font-semibold text-[#3D2417]">جزئیات دقیق مقادیر مصرفی:</div>
+
+                    {committedOrderBreakdowns.length > 0 ? (
+                      <div className="rounded-xs border border-[#E5D9C8]/80 bg-[#FFFDF9]/80 px-2 py-1.5 space-y-0.5 text-[10px]">
+                        {committedOrderBreakdowns.slice(0, 4).map((ob) => (
+                          <div key={ob.orderId} className="flex items-center justify-between gap-2">
+                            <span className="text-[#5C4334]">
+                              سفارش {toPersianDigits(ob.orderNumber)} ({formatJalaliDate(ob.deliveryDate)}):
+                            </span>
+                            <span className="font-bold text-[#3D2417] shrink-0">
+                              {formatNumberFa(ob.qtyConsumption, 1)} {consUnitLabel}
+                              {showConsCurrent ? ` (${formatNumberFa(ob.qtyPrimary, 2)} ${unitLabel})` : ''}
+                            </span>
+                          </div>
+                        ))}
+                        {committedOrderBreakdowns.length > 4 && (
+                          <div className="text-[#7C6556]">
+                            و {formatNumberFa(committedOrderBreakdowns.length - 4, 0)} سفارش دیگر در صف...
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#5C4334]">مصرف سفارش‌های جاری:</span>
+                        <span className="font-semibold text-[#5C4334]">۰ (بدون سفارش باز)</span>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#5C4334]">
-                        مصرف سفارش‌های جاری{committedOrderNumbers.length > 0 ? ` (${committedOrderNumbers.map((n) => toPersianDigits(n)).join('، ')})` : ''}:
-                      </span>
-                      <span className="font-bold text-[#3D2417] shrink-0">
-                        {committedConsumption.gt(0)
-                          ? `${formatNumberFa(committedConsumption.toFixed(), 1)} ${consUnitLabel}${
-                              m.primaryUnit !== m.consumptionUnit
-                                ? ` (${formatNumberFa(committedPrimary.toFixed(), 2)} ${unitLabel})`
-                                : ''
-                            }`
-                          : '۰ (بدون سفارش باز)'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#5C4334]">کل مصرف ثبت‌شده سفارش‌ها:</span>
+                      <span className="text-[#5C4334]">کل مصرف ثبت‌شده در تاریخچه سفارش‌ها:</span>
                       <span className="font-semibold text-[#3D2417] shrink-0">
-                        {totalConsumedConsumption.gt(0)
-                          ? `${formatNumberFa(totalConsumedConsumption.toFixed(), 1)} ${consUnitLabel}`
+                        {totalConsumedDec.gt(0)
+                          ? `${formatNumberFa(totalConsumedConsumption, 1)} ${consUnitLabel}`
                           : '۰'}
                       </span>
                     </div>
-                    {committedPrimary.gt(0) && (
+
+                    {needTotalDec.gt(0) && (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#5C4334]">کسری کل با احتساب سفارش‌های جاری:</span>
-                        <span className="font-bold text-red-700 shrink-0">
-                          {formatNumberFa(totalNeedWithOrders.toFixed(), 2)} {unitLabel}
+                        <span className="text-[#5C4334]">پیشنهاد خرید (صف + حداقل مجاز):</span>
+                        <span className="font-bold text-[#B86B2B] shrink-0">
+                          {formatNumberFa(recPurchaseDec.toFixed(), 2)} {purchaseUnitLabel}
+                          {m.purchaseUnit !== m.primaryUnit
+                            ? ` (${formatNumberFa(totalNeedWithOrdersPrimary, 2)} ${unitLabel})`
+                            : ''}
                         </span>
                       </div>
                     )}
+
                     {recipeUsages.length > 0 && (
                       <div className="text-[10px] text-[#5C4334] leading-relaxed pt-0.5">
                         <span className="font-medium text-[#3D2417]">مصرف در دستور ساخت: </span>
@@ -596,7 +554,7 @@ export const DashboardPage: React.FC = () => {
         <section className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-emerald-800 font-medium">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>وضعیت انبار مواد اولیه عادی است؛ همه اقلام فعال بالاتر از حداقل موجودی هستند.</span>
+            <span>وضعیت انبار مواد اولیه عادی است؛ همه اقلام فعال بالاتر از حداقل موجودی و نیاز صف تولید هستند.</span>
           </div>
           <button
             type="button"
@@ -668,7 +626,13 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 4. 3-Column Analytics Section */}
+      {/* 4. Recharts Weekly Orders Analysis */}
+      <WeeklyOrdersRechartsChart
+        data={weeklyOrdersSeries}
+        currencyDisplay={settings.currencyDisplay}
+      />
+
+      {/* 5. 3-Column Analytics Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 items-stretch">
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">

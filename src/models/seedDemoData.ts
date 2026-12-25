@@ -50,7 +50,7 @@ async function runDemoSeedInternal(): Promise<void> {
     workshopName: 'کارگاه قنادی زعفران و پسته (محیط آزمایشی)',
     phone: '۰۲۱-۸۸۴۴۱۲۳۰',
     address: 'تهران، خیابان شریعتی، کوچه قنادی، پلاک ۱۴',
-    logoDataUrl: '',
+    logoDataUrl: '/assets/aistudio/1798227948359_1625ecdb.jpg',
     currencyDisplay: CurrencyDisplay.TOMAN,
     defaultPricingMethod: PricingMethod.MARKUP,
     defaultOverheadMethod: OverheadMethod.PERCENT_OF_DIRECT_COST,

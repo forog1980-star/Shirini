@@ -89,7 +89,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     <div className="min-h-screen bg-[#FAF6F0] flex items-center justify-center p-3">
       <div className="w-full max-w-md rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-5">
         <div className="flex items-center gap-3 pb-3 mb-3 border-b border-[#EFE6D8]">
-          <img src="/icon.svg" alt="شیرینی‌یار" className="w-10 h-10 rounded-xs shrink-0" />
+          <img
+            src="/assets/aistudio/1798227948359_1625ecdb.jpg"
+            alt="شیرینی‌یار"
+            className="w-11 h-11 rounded-full object-cover border border-[#E5D9C8] bg-white shrink-0"
+          />
           <div className="min-w-0">
             <h1 className="text-base font-bold text-[#3D2417]">شیرینی‌یار</h1>
             <p className="text-xs text-[#7C6556]">سامانه مدیریت کارگاه شیرینی‌پزی و حسابداری تولید</p>

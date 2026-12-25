@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
-import { FileSpreadsheet, Printer } from 'lucide-react';
+import { FileSpreadsheet } from 'lucide-react';
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
 import { OrderStatus } from '../../types/domain.ts';
 import {
+  CustomerAgingRow,
+  DeliveredOrderPnlRow,
+  buildCustomerAgingReport,
   buildDeliveredOrdersPnlReport,
   calculateOrderThreeProfits,
   d,
@@ -16,6 +19,7 @@ import {
 import { addDaysIso, formatJalaliDate, getJalaliMonthKey, getJalaliMonthName, isoToJalali, todayIsoDate } from '../../lib/dates/jalali.ts';
 import { formatNumberFa, toPersianDigits } from '../../lib/numbers/persian.ts';
 import { downloadExcelXml } from '../../services/exportService.ts';
+import { Dialog } from '../../components/DataState.tsx';
 import { JalaliDatePicker } from '../../components/JalaliDatePicker.tsx';
 import { ORDER_STATUS_LABELS_FA } from '../orders/OrdersPage.tsx';
 import { EXPENSE_CATEGORY_LABELS_FA } from '../expenses/ExpensesPage.tsx';
@@ -23,6 +27,7 @@ import { EXPENSE_CATEGORY_LABELS_FA } from '../expenses/ExpensesPage.tsx';
 type ReportType =
   | 'sales'
   | 'delivered_pnl'
+  | 'aging_receivables'
   | 'order_profit'
   | 'costing'
   | 'purchases'
@@ -36,6 +41,7 @@ type ReportType =
 const REPORT_TITLES: Record<ReportType, string> = {
   sales: 'فروش روزانه و ماهانه',
   delivered_pnl: 'سود و زیان تفصیلی سفارش‌های تحویل‌شده',
+  aging_receivables: 'گزارش سنی مطالبات (۰-۳۰ و ۳۰-۵۰ روز)',
   order_profit: 'سود سفارش‌ها (تفکیک سه‌گانه)',
   costing: 'بهای تمام‌شده سفارش‌ها',
   purchases: 'خرید مواد اولیه',
@@ -57,6 +63,8 @@ export const ReportsPage: React.FC = () => {
     payments,
     expenses,
     settings,
+    requestedReportType,
+    clearRequestedReportType,
   } = useWorkshop();
 
   const today = todayIsoDate();
@@ -66,6 +74,17 @@ export const ReportsPage: React.FC = () => {
   const [customerFilter, setCustomerFilter] = useState('ALL');
   const [productFilter, setProductFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | OrderStatus>('ALL');
+  const [onlyLossDelivered, setOnlyLossDelivered] = useState(false);
+  const [only30To50Aging, setOnly30To50Aging] = useState(false);
+  const [selectedPnlOrderId, setSelectedPnlOrderId] = useState<string | null>(null);
+  const [selectedAgingCustomerId, setSelectedAgingCustomerId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (requestedReportType && requestedReportType in REPORT_TITLES) {
+      setReportType(requestedReportType as ReportType);
+      clearRequestedReportType();
+    }
+  }, [requestedReportType, clearRequestedReportType]);
 
   const moneyCell = (rials: string | number | Decimal) =>
     formatMoney(rials, settings.currencyDisplay);
@@ -83,6 +102,39 @@ export const ReportsPage: React.FC = () => {
       productFilter,
     });
   }, [orders, customers, payments, fromDate, toDate, customerFilter, productFilter]);
+
+  const agingReport = useMemo(() => {
+    return buildCustomerAgingReport({
+      orders,
+      customers,
+      payments,
+      asOfDate: toDate || today,
+      customerFilter,
+    });
+  }, [orders, customers, payments, toDate, today, customerFilter]);
+
+  const displayedAgingRows = useMemo(
+    () =>
+      only30To50Aging
+        ? agingReport.rows.filter((r) => d(r.bucket30To50Rials).gt(0))
+        : agingReport.rows,
+    [agingReport.rows, only30To50Aging]
+  );
+
+  const selectedAgingRow: CustomerAgingRow | null = useMemo(
+    () => agingReport.rows.find((r) => r.customerId === selectedAgingCustomerId) ?? null,
+    [agingReport.rows, selectedAgingCustomerId]
+  );
+
+  const displayedDeliveredRows = useMemo(
+    () => (onlyLossDelivered ? deliveredPnl.rows.filter((r) => r.isLoss) : deliveredPnl.rows),
+    [deliveredPnl.rows, onlyLossDelivered]
+  );
+
+  const selectedPnlRow: DeliveredOrderPnlRow | null = useMemo(
+    () => deliveredPnl.rows.find((r) => r.orderId === selectedPnlOrderId) ?? null,
+    [deliveredPnl.rows, selectedPnlOrderId]
+  );
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -129,18 +181,17 @@ export const ReportsPage: React.FC = () => {
           NONE: 'ثبت‌نشده',
         };
 
-        for (const r of deliveredPnl.rows) {
+        for (const r of displayedDeliveredRows) {
           rows.push([
             toPersianDigits(r.orderNumber),
             formatJalaliDate(r.deliveryDate),
             r.customerName,
-            moneyCell(r.grossSalesRials),
-            moneyCell(r.sellingExpensesRials),
             moneyCell(r.netRevenueRials),
             `${moneyCell(r.effectiveProductionCostRials)} (${costTagLabels[r.costSource]})`,
+            d(r.costVarianceRials).isZero() ? '—' : moneyCell(r.costVarianceRials),
             moneyCell(r.finalProfitRials),
             `${formatNumberFa(r.profitMarginPercent, 1)}٪`,
-            moneyCell(r.netCollectedRials),
+            moneyCell(r.realizedProfitRials),
             moneyCell(r.remainingBalanceRials),
           ]);
 
@@ -152,26 +203,27 @@ export const ReportsPage: React.FC = () => {
             rawDisplayNum(r.sellingExpensesRials),
             rawDisplayNum(r.netRevenueRials),
             rawDisplayNum(r.effectiveProductionCostRials),
+            rawDisplayNum(r.costVarianceRials),
             rawDisplayNum(r.finalProfitRials),
             r.profitMarginPercent,
+            rawDisplayNum(r.realizedProfitRials),
             rawDisplayNum(r.netCollectedRials),
             rawDisplayNum(r.remainingBalanceRials),
           ]);
         }
 
-        if (deliveredPnl.rows.length > 0) {
+        if (displayedDeliveredRows.length > 0 && !onlyLossDelivered) {
           const s = deliveredPnl.summary;
           rows.push([
             `جمع کل (${formatNumberFa(s.orderCount, 0)} سفارش)`,
             '—',
             '—',
-            moneyCell(s.grossSalesRials),
-            moneyCell(s.sellingExpensesRials),
             moneyCell(s.netRevenueRials),
             moneyCell(s.totalProductionCostRials),
+            d(s.totalCostVarianceRials).isZero() ? '—' : moneyCell(s.totalCostVarianceRials),
             moneyCell(s.finalProfitRials),
             `${formatNumberFa(s.profitMarginPercent, 1)}٪`,
-            moneyCell(s.netCollectedRials),
+            moneyCell(s.totalRealizedProfitRials),
             moneyCell(s.remainingBalanceRials),
           ]);
           exportRows.push([
@@ -182,8 +234,10 @@ export const ReportsPage: React.FC = () => {
             rawDisplayNum(s.sellingExpensesRials),
             rawDisplayNum(s.netRevenueRials),
             rawDisplayNum(s.totalProductionCostRials),
+            rawDisplayNum(s.totalCostVarianceRials),
             rawDisplayNum(s.finalProfitRials),
             s.profitMarginPercent,
+            rawDisplayNum(s.totalRealizedProfitRials),
             rawDisplayNum(s.netCollectedRials),
             rawDisplayNum(s.remainingBalanceRials),
           ]);
@@ -194,14 +248,84 @@ export const ReportsPage: React.FC = () => {
             'شماره سفارش',
             'تاریخ تحویل',
             'مشتری',
-            `فروش اقلام (${unitLabel})`,
-            'تخفیف و کمیسیون',
-            'درآمد خالص',
-            'بهای تمام‌شده تولید',
+            `درآمد خالص (${unitLabel})`,
+            'بهای تمام‌شده',
+            'انحراف هزینه',
             'سود / زیان نهایی',
             'حاشیه سود',
-            'وصولی نقدی',
+            'سود نقدی',
             'مانده دریافتنی',
+          ],
+          rows,
+          exportRows,
+        };
+      }
+
+      case 'aging_receivables': {
+        const rows: string[][] = [];
+        const exportRows: string[][] = [];
+        for (const r of displayedAgingRows) {
+          rows.push([
+            r.customerName,
+            toPersianDigits(r.phone || '—'),
+            formatNumberFa(r.openOrdersCount, 0),
+            `${formatNumberFa(r.maxAgeDays, 0)} روز`,
+            moneyCell(r.bucket0To30Rials),
+            moneyCell(r.bucket30To50Rials),
+            moneyCell(r.bucket50To90Rials),
+            moneyCell(r.bucketOver90Rials),
+            moneyCell(r.totalRemainingRials),
+          ]);
+          exportRows.push([
+            r.customerName,
+            r.phone || '',
+            String(r.openOrdersCount),
+            String(r.maxAgeDays),
+            rawDisplayNum(r.bucket0To30Rials),
+            rawDisplayNum(r.bucket30To50Rials),
+            rawDisplayNum(r.bucket50To90Rials),
+            rawDisplayNum(r.bucketOver90Rials),
+            rawDisplayNum(r.totalRemainingRials),
+          ]);
+        }
+
+        if (displayedAgingRows.length > 0 && !only30To50Aging) {
+          const s = agingReport.summary;
+          rows.push([
+            `جمع کل (${formatNumberFa(s.customersCount, 0)} مشتری)`,
+            '—',
+            formatNumberFa(s.openOrdersCount, 0),
+            '—',
+            moneyCell(s.bucket0To30Rials),
+            moneyCell(s.bucket30To50Rials),
+            moneyCell(s.bucket50To90Rials),
+            moneyCell(s.bucketOver90Rials),
+            moneyCell(s.totalRemainingRials),
+          ]);
+          exportRows.push([
+            `جمع کل (${s.customersCount})`,
+            '',
+            String(s.openOrdersCount),
+            '',
+            rawDisplayNum(s.bucket0To30Rials),
+            rawDisplayNum(s.bucket30To50Rials),
+            rawDisplayNum(s.bucket50To90Rials),
+            rawDisplayNum(s.bucketOver90Rials),
+            rawDisplayNum(s.totalRemainingRials),
+          ]);
+        }
+
+        return {
+          headers: [
+            'مشتری',
+            'تلفن',
+            'سفارش باز',
+            'قدیمی‌ترین سابقه',
+            `۰ تا ۳۰ روز (${unitLabel})`,
+            `۳۰ تا ۵۰ روز (${unitLabel})`,
+            `۵۰ تا ۹۰ روز (${unitLabel})`,
+            `بالای ۹۰ روز (${unitLabel})`,
+            `جمع مانده (${unitLabel})`,
           ],
           rows,
           exportRows,
@@ -484,6 +608,11 @@ export const ReportsPage: React.FC = () => {
   }, [
     reportType,
     deliveredPnl,
+    displayedDeliveredRows,
+    onlyLossDelivered,
+    agingReport,
+    displayedAgingRows,
+    only30To50Aging,
     filteredOrders,
     customers,
     payments,
@@ -508,7 +637,9 @@ export const ReportsPage: React.FC = () => {
       prodCost: d(s.totalProductionCostRials),
       materialsCost: d(s.materialsCostRials),
       otherProdCost: d(s.otherProductionCostRials),
+      costVariance: d(s.totalCostVarianceRials),
       profit: d(s.finalProfitRials),
+      realizedProfit: d(s.totalRealizedProfitRials),
       collected: d(s.netCollectedRials),
       remaining: d(s.remainingBalanceRials),
       discountAndComm: d(s.sellingExpensesRials),
@@ -527,7 +658,7 @@ export const ReportsPage: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      {/* Report Type Selector & Exports */}
+      {/* Report Type Selector & Excel Export */}
       <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 flex-1">
@@ -548,22 +679,14 @@ export const ReportsPage: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 self-start">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
             <button
               type="button"
               onClick={handleExportExcel}
-              className="inline-flex items-center gap-1.5 rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+              className="inline-flex items-center gap-1.5 rounded-xs bg-emerald-800 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-900"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-              خروجی Excel
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221]"
-            >
-              <Printer className="w-4 h-4" />
-              خروجی PDF / چاپ
+              <FileSpreadsheet className="w-4 h-4" />
+              خروجی اکسل
             </button>
           </div>
         </div>
@@ -626,8 +749,71 @@ export const ReportsPage: React.FC = () => {
               ))}
             </select>
           </div>
+          {reportType === 'delivered_pnl' && (
+            <div className="flex items-end">
+              <label className="w-full min-h-[38px] rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3 py-2 flex items-center gap-2 text-xs text-[#3D2417] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyLossDelivered}
+                  onChange={(e) => setOnlyLossDelivered(e.target.checked)}
+                />
+                <span>نمایش فقط سفارش‌های زیان‌ده</span>
+              </label>
+            </div>
+          )}
+          {reportType === 'aging_receivables' && (
+            <div className="flex items-end">
+              <label className="w-full min-h-[38px] rounded-xs border border-amber-300 bg-amber-50/70 px-3 py-2 flex items-center gap-2 text-xs font-medium text-[#3D2417] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={only30To50Aging}
+                  onChange={(e) => setOnly30To50Aging(e.target.checked)}
+                />
+                <span>نمایش فقط بدهی‌های ۳۰ تا ۵۰ روز</span>
+              </label>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Aging Receivables Summary Strip (3 Columns, highlighting 30-50 days) */}
+      {reportType === 'aging_receivables' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3">
+            <div className="text-xs text-[#7C6556]">
+              جمع کل مطالبات باز ({formatNumberFa(agingReport.summary.openOrdersCount, 0)} سفارش)
+            </div>
+            <div className="mt-1 text-base font-bold text-[#3D2417] tabular-nums">
+              {moneyCell(agingReport.summary.totalRemainingRials)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#7C6556] tabular-nums">
+              مبنای سنی: تا تاریخ {formatJalaliDate(toDate || today)} · {formatNumberFa(agingReport.summary.customersCount, 0)} مشتری
+            </div>
+          </div>
+
+          <div className="rounded-sm border border-amber-300 bg-amber-50/60 p-3">
+            <div className="text-xs font-medium text-[#7A4419]">
+              بازه ۳۰ تا ۵۰ روز ({formatNumberFa(agingReport.summary.ordersIn30To50Count, 0)} سفارش)
+            </div>
+            <div className="mt-1 text-base font-bold text-[#B86B2B] tabular-nums">
+              {moneyCell(agingReport.summary.bucket30To50Rials)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#5C4334] tabular-nums">
+              مطالبات معوق میانی نیازمند پیگیری وصول
+            </div>
+          </div>
+
+          <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3">
+            <div className="text-xs text-[#7C6556]">تفکیک ۰-۳۰ روز و بالای ۵۰ روز</div>
+            <div className="mt-1 text-xs font-bold text-emerald-800 tabular-nums">
+              ۰ تا ۳۰ روز: {moneyCell(agingReport.summary.bucket0To30Rials)}
+            </div>
+            <div className="mt-1 text-[11px] text-red-700 font-semibold tabular-nums">
+              ۵۰-۹۰ روز: {moneyCell(agingReport.summary.bucket50To90Rials)} · بالای ۹۰: {moneyCell(agingReport.summary.bucketOver90Rials)}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delivered P&L Summary Strip (3 Columns) */}
       {deliveredPnlSummary && (
@@ -641,17 +827,21 @@ export const ReportsPage: React.FC = () => {
                 {moneyCell(deliveredPnlSummary.netRevenue)}
               </div>
               <div className="mt-0.5 text-[11px] text-[#7C6556] tabular-nums">
-                جمع تخفیف و کمیسیون: {moneyCell(deliveredPnlSummary.discountAndComm)}
+                تخفیف و کمیسیون: {moneyCell(deliveredPnlSummary.discountAndComm)} · وصولی: {moneyCell(deliveredPnlSummary.collected)}
               </div>
             </div>
 
             <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3">
-              <div className="text-xs text-[#7C6556]">بهای تمام‌شده تولید سفارش‌های تحویل‌شده</div>
+              <div className="text-xs text-[#7C6556]">بهای تمام‌شده تولید و انحراف هزینه</div>
               <div className="mt-1 text-base font-bold text-[#5C4334] tabular-nums">
                 {moneyCell(deliveredPnlSummary.prodCost)}
               </div>
               <div className="mt-0.5 text-[11px] text-[#7C6556] tabular-nums">
-                وصولی نقدی: {moneyCell(deliveredPnlSummary.collected)} · مانده: {moneyCell(deliveredPnlSummary.remaining)}
+                انحراف واقعی از برآورد:{' '}
+                <span className={deliveredPnlSummary.costVariance.gt(0) ? 'text-red-700 font-semibold' : 'text-emerald-800 font-semibold'}>
+                  {moneyCell(deliveredPnlSummary.costVariance)}
+                </span>{' '}
+                · مانده: {moneyCell(deliveredPnlSummary.remaining)}
               </div>
             </div>
 
@@ -665,10 +855,10 @@ export const ReportsPage: React.FC = () => {
                 {moneyCell(deliveredPnlSummary.profit)}
               </div>
               <div className="mt-0.5 text-[11px] text-[#5C4334] tabular-nums">
-                حاشیه سود خالص: {formatNumberFa(deliveredPnlSummary.margin.toFixed(1), 1)}٪
+                حاشیه: {formatNumberFa(deliveredPnlSummary.margin.toFixed(1), 1)}٪ · نقدی: {moneyCell(deliveredPnlSummary.realizedProfit)}
                 {deliveredPnlSummary.lossOrdersCount > 0 && (
-                  <span className="text-red-700 mr-2">
-                    ({formatNumberFa(deliveredPnlSummary.lossOrdersCount, 0)} سفارش زیان‌ده)
+                  <span className="text-red-700 mr-1.5">
+                    ({formatNumberFa(deliveredPnlSummary.lossOrdersCount, 0)} زیان‌ده)
                   </span>
                 )}
               </div>
@@ -723,22 +913,54 @@ export const ReportsPage: React.FC = () => {
               ) : (
                 reportTable.rows.map((row, idx) => {
                   const isSummaryRow =
-                    reportType === 'delivered_pnl' && idx === reportTable.rows.length - 1 && reportTable.rows.length > 1;
+                    ((reportType === 'delivered_pnl' && !onlyLossDelivered) ||
+                      (reportType === 'aging_receivables' && !only30To50Aging)) &&
+                    idx === reportTable.rows.length - 1 &&
+                    reportTable.rows.length > 1;
                   const pnlRow =
-                    reportType === 'delivered_pnl' && !isSummaryRow ? deliveredPnl.rows[idx] : null;
+                    reportType === 'delivered_pnl' && !isSummaryRow ? displayedDeliveredRows[idx] : null;
+                  const agingRow =
+                    reportType === 'aging_receivables' && !isSummaryRow ? displayedAgingRows[idx] : null;
                   const summaryIsLoss =
                     isSummaryRow && deliveredPnlSummary ? deliveredPnlSummary.profit.lt(0) : false;
 
                   return (
                     <tr
                       key={idx}
-                      className={isSummaryRow ? 'bg-[#F3ECE1]/70 font-bold text-[#3D2417]' : 'hover:bg-[#FAF6F0]/70'}
+                      onClick={() => {
+                        if (pnlRow) setSelectedPnlOrderId(pnlRow.orderId);
+                        if (agingRow) setSelectedAgingCustomerId(agingRow.customerId);
+                      }}
+                      className={`${
+                        isSummaryRow
+                          ? 'bg-[#F3ECE1]/70 font-bold text-[#3D2417]'
+                          : pnlRow || agingRow
+                          ? 'cursor-pointer hover:bg-[#FAF6F0]'
+                          : 'hover:bg-[#FAF6F0]/70'
+                      }`}
                     >
                       {row.map((cell, cIdx) => {
                         let cellClass = 'px-3 py-2.5 text-xs tabular-nums whitespace-nowrap';
-                        if (reportType === 'delivered_pnl' && (cIdx === 7 || cIdx === 8)) {
+                        if (reportType === 'delivered_pnl' && cIdx === 5) {
+                          const varDec = isSummaryRow
+                            ? deliveredPnlSummary?.costVariance ?? d(0)
+                            : pnlRow
+                            ? d(pnlRow.costVarianceRials)
+                            : d(0);
+                          if (varDec.gt(0)) cellClass += ' text-red-700 font-semibold';
+                          else if (varDec.lt(0)) cellClass += ' text-emerald-800 font-semibold';
+                        } else if (reportType === 'delivered_pnl' && (cIdx === 6 || cIdx === 7)) {
                           const isNeg = isSummaryRow ? summaryIsLoss : Boolean(pnlRow?.isLoss);
                           cellClass += isNeg ? ' text-red-700 font-bold' : ' text-emerald-800 font-semibold';
+                        } else if (reportType === 'aging_receivables' && cIdx === 5) {
+                          const amt3050 = isSummaryRow
+                            ? d(agingReport.summary.bucket30To50Rials)
+                            : agingRow
+                            ? d(agingRow.bucket30To50Rials)
+                            : d(0);
+                          if (amt3050.gt(0)) cellClass += ' text-[#B86B2B] font-bold';
+                        } else if (reportType === 'aging_receivables' && (cIdx === 6 || cIdx === 7)) {
+                          cellClass += ' text-red-700';
                         }
                         return (
                           <td key={cIdx} className={cellClass}>
@@ -753,7 +975,203 @@ export const ReportsPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {reportType === 'delivered_pnl' && displayedDeliveredRows.length > 0 && (
+          <div className="px-3 py-1.5 border-t border-[#EFE6D8] bg-[#FAF6F0]/60 text-[11px] text-[#7C6556] no-print">
+            برای مشاهده ریز اقلام، تفکیک مواد/دستمزد/بسته‌بندی/سربار و سود نقدی هر سفارش تحویل‌شده، روی ردیف آن کلیک کنید.
+          </div>
+        )}
+        {reportType === 'aging_receivables' && displayedAgingRows.length > 0 && (
+          <div className="px-3 py-1.5 border-t border-[#EFE6D8] bg-[#FAF6F0]/60 text-[11px] text-[#7C6556] no-print">
+            برای مشاهده فهرست دقیق سفارش‌های باز هر مشتری و سن دقیق آن‌ها (از جمله بازه ۳۰ تا ۵۰ روز)، روی ردیف آن کلیک کنید.
+          </div>
+        )}
       </div>
+
+      {/* Detailed Customer Aging Modal */}
+      <Dialog
+        open={reportType === 'aging_receivables' && Boolean(selectedAgingRow)}
+        onClose={() => setSelectedAgingCustomerId(null)}
+        title={
+          selectedAgingRow
+            ? `جزئیات سنی مطالبات ${selectedAgingRow.customerName}`
+            : 'جزئیات سنی مطالبات'
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {selectedAgingRow && (
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFE6D8]">
+              <div>
+                <div className="text-sm font-bold text-[#3D2417]">{selectedAgingRow.customerName}</div>
+                <div className="text-[11px] text-[#7C6556] mt-0.5 tabular-nums">
+                  تلفن: {toPersianDigits(selectedAgingRow.phone || '—')} · {formatNumberFa(selectedAgingRow.openOrdersCount, 0)} سفارش باز
+                </div>
+              </div>
+              <div className="font-bold text-[#B86B2B] tabular-nums">
+                جمع مانده: {moneyCell(selectedAgingRow.totalRemainingRials)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] tabular-nums">
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2">
+                <div className="text-[#7C6556]">۰ تا ۳۰ روز</div>
+                <div className="font-bold text-[#3D2417] mt-0.5">{moneyCell(selectedAgingRow.bucket0To30Rials)}</div>
+              </div>
+              <div className="rounded-xs border border-amber-300 bg-amber-50/70 p-2">
+                <div className="text-[#7A4419]">۳۰ تا ۵۰ روز</div>
+                <div className="font-bold text-[#B86B2B] mt-0.5">{moneyCell(selectedAgingRow.bucket30To50Rials)}</div>
+              </div>
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2">
+                <div className="text-[#7C6556]">۵۰ تا ۹۰ روز</div>
+                <div className="font-bold text-red-700 mt-0.5">{moneyCell(selectedAgingRow.bucket50To90Rials)}</div>
+              </div>
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2">
+                <div className="text-[#7C6556]">بالای ۹۰ روز</div>
+                <div className="font-bold text-red-800 mt-0.5">{moneyCell(selectedAgingRow.bucketOver90Rials)}</div>
+              </div>
+            </div>
+
+            <div className="max-h-60 overflow-y-auto divide-y divide-[#EFE6D8] border border-[#E5D9C8] rounded-xs">
+              {selectedAgingRow.orderRefs.map((or) => (
+                <div key={or.orderId} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                  <div>
+                    <div className="font-semibold text-[#2A1810]">
+                      سفارش {toPersianDigits(or.orderNumber)} · {formatNumberFa(or.ageDays, 0)} روز
+                    </div>
+                    <div className="text-[11px] text-[#7C6556]">
+                      تاریخ مبنا: {formatJalaliDate(or.referenceDate)} · جمع کل: {moneyCell(or.totalAmountRials)}
+                    </div>
+                  </div>
+                  <div className="text-left">
+                    <div className={`font-bold ${or.bucket === '30_50' ? 'text-[#B86B2B]' : or.bucket === '0_30' ? 'text-emerald-800' : 'text-red-700'}`}>
+                      مانده: {moneyCell(or.remainingBalanceRials)}
+                    </div>
+                    <div className="text-[10px] text-[#7C6556]">
+                      وصول‌شده: {moneyCell(or.netCollectedRials)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-start pt-2 border-t border-[#EFE6D8]">
+              <button
+                type="button"
+                onClick={() => setSelectedAgingCustomerId(null)}
+                className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3.5 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+              >
+                بازگشت
+              </button>
+            </div>
+          </div>
+        )}
+      </Dialog>
+
+      {/* Detailed Delivered Order P&L Modal */}
+      <Dialog
+        open={reportType === 'delivered_pnl' && Boolean(selectedPnlRow)}
+        onClose={() => setSelectedPnlOrderId(null)}
+        title={
+          selectedPnlRow
+            ? `جزئیات سود و زیان سفارش تحویل‌شده ${toPersianDigits(selectedPnlRow.orderNumber)}`
+            : 'جزئیات سود و زیان سفارش'
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {selectedPnlRow && (
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFE6D8]">
+              <div>
+                <div className="text-sm font-bold text-[#3D2417]">{selectedPnlRow.customerName}</div>
+                <div className="text-[11px] text-[#7C6556] mt-0.5 tabular-nums">
+                  تاریخ تحویل: {formatJalaliDate(selectedPnlRow.deliveryDate)} · منبع هزینه:{' '}
+                  {selectedPnlRow.costSource === 'ACTUAL'
+                    ? 'هزینه واقعی ثبت‌شده'
+                    : selectedPnlRow.costSource === 'SNAPSHOT'
+                    ? 'Snapshot زمان تأیید'
+                    : 'بهای تمام‌شده ثبت نشده'}
+                </div>
+              </div>
+              <span
+                className={`rounded-xs border px-2.5 py-1 text-[11px] font-bold ${
+                  selectedPnlRow.isLoss
+                    ? 'border-red-200 bg-red-50 text-red-700'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {selectedPnlRow.isLoss ? 'زیان‌ده' : 'سودده'} ({formatNumberFa(selectedPnlRow.profitMarginPercent, 1)}٪)
+              </span>
+            </div>
+
+            {selectedPnlRow.itemsSummary && (
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3 py-2 text-[#2A1810]">
+                <strong>اقلام سفارش:</strong> {selectedPnlRow.itemsSummary}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                <div className="text-[11px] text-[#7C6556]">فروش اقلام / درآمد خالص</div>
+                <div className="font-bold text-[#3D2417] mt-0.5 tabular-nums">
+                  {moneyCell(selectedPnlRow.netRevenueRials)}
+                </div>
+                <div className="text-[10px] text-[#7C6556] tabular-nums">
+                  ناخالص: {moneyCell(selectedPnlRow.grossSalesRials)}
+                </div>
+              </div>
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                <div className="text-[11px] text-[#7C6556]">بهای تمام‌شده مؤثر</div>
+                <div className="font-bold text-[#5C4334] mt-0.5 tabular-nums">
+                  {moneyCell(selectedPnlRow.effectiveProductionCostRials)}
+                </div>
+                <div className="text-[10px] text-[#7C6556] tabular-nums">
+                  انحراف از برآورد: {moneyCell(selectedPnlRow.costVarianceRials)}
+                </div>
+              </div>
+              <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5">
+                <div className="text-[11px] text-[#7C6556]">سود نهایی / سود نقدی</div>
+                <div
+                  className={`font-bold mt-0.5 tabular-nums ${
+                    selectedPnlRow.isLoss ? 'text-red-700' : 'text-emerald-800'
+                  }`}
+                >
+                  {moneyCell(selectedPnlRow.finalProfitRials)}
+                </div>
+                <div className="text-[10px] text-[#5C4334] tabular-nums">
+                  نقدی تحقق‌یافته: {moneyCell(selectedPnlRow.realizedProfitRials)}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-1.5">
+              <div className="font-bold text-[#3D2417]">تفکیک اجزای هزینه تولید و فروش (Snapshot)</div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] tabular-nums text-[#5C4334]">
+                <div>مواد اولیه: <strong className="text-[#2A1810]">{moneyCell(selectedPnlRow.materialsCostRials)}</strong></div>
+                <div>دستمزد مستقیم: <strong className="text-[#2A1810]">{moneyCell(selectedPnlRow.directLaborCostRials)}</strong></div>
+                <div>بسته‌بندی: <strong className="text-[#2A1810]">{moneyCell(selectedPnlRow.packagingCostRials)}</strong></div>
+                <div>سربار کارگاه: <strong className="text-[#2A1810]">{moneyCell(selectedPnlRow.overheadCostRials)}</strong></div>
+                <div>ضایعات مستقل: <strong className="text-[#2A1810]">{moneyCell(selectedPnlRow.wasteCostRials)}</strong></div>
+                <div>تخفیف و کمیسیون: <strong className="text-[#2A1810]">{moneyCell(selectedPnlRow.sellingExpensesRials)}</strong></div>
+              </div>
+            </div>
+
+            <div className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+              <span>وصولی خالص مشتری: <strong>{moneyCell(selectedPnlRow.netCollectedRials)}</strong></span>
+              <span>مانده دریافتنی: <strong className="text-[#B86B2B]">{moneyCell(selectedPnlRow.remainingBalanceRials)}</strong></span>
+            </div>
+
+            <div className="flex justify-start pt-2 border-t border-[#EFE6D8]">
+              <button
+                type="button"
+                onClick={() => setSelectedPnlOrderId(null)}
+                className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-3.5 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+              >
+                بازگشت
+              </button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 };

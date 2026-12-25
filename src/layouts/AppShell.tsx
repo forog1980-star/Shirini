@@ -5,6 +5,7 @@ import {
   BookOpen,
   Calculator,
   CreditCard,
+  FileSpreadsheet,
   HelpCircle,
   Info,
   LayoutDashboard,
@@ -45,6 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'expenses', label: 'هزینه‌های کارگاه', icon: Wallet },
   { id: 'payments', label: 'پرداخت‌ها', icon: CreditCard },
   { id: 'reports', label: 'گزارش‌ها', icon: BarChart3 },
+  { id: 'exports', label: 'خروجی اکسل (استیمول‌سافت)', icon: FileSpreadsheet },
   { id: 'settings', label: 'تنظیمات و پشتیبان', icon: Settings },
   { id: 'guide', label: 'راهنمای استفاده', icon: HelpCircle },
   { id: 'about', label: 'درباره ما', icon: Info },
@@ -97,9 +99,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div className="px-4 py-3.5 border-b border-[#EFE6D8]">
           <div className="flex items-center gap-2.5">
             <img
-              src="/icon.svg"
+              src={settings.logoDataUrl || '/assets/aistudio/1798227948359_1625ecdb.jpg'}
               alt="لوگوی شیرینی‌یار"
-              className="w-8 h-8 rounded-xs shrink-0"
+              className="w-9 h-9 rounded-full object-cover border border-[#E5D9C8] bg-white shrink-0"
             />
             <div className="min-w-0">
               <div className="text-sm font-bold text-[#3D2417] truncate">شیرینی‌یار</div>
@@ -201,6 +203,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 بازگشت
               </button>
             )}
+            <img
+              src={settings.logoDataUrl || '/assets/aistudio/1798227948359_1625ecdb.jpg'}
+              alt="شیرینی‌یار"
+              className="lg:hidden w-7 h-7 rounded-full object-cover border border-[#E5D9C8] bg-white shrink-0"
+            />
             <span className="lg:hidden font-bold text-[#3D2417] text-sm shrink-0">شیرینی‌یار</span>
             <span className="hidden lg:inline text-xs text-[#7C6556]">مدیریت کارگاه</span>
             <span className="text-[#D8C6AF]" aria-hidden="true">/</span>

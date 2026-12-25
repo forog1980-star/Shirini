@@ -44,13 +44,15 @@ export function createId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+export const APP_ICON_URL = '/assets/aistudio/1798227948359_1625ecdb.jpg';
+
 export function createDefaultSettings(): WorkshopSettings {
   return {
     id: 'workshop_settings',
     workshopName: 'کارگاه شیرینی‌یار',
     phone: '',
     address: '',
-    logoDataUrl: '',
+    logoDataUrl: APP_ICON_URL,
     currencyDisplay: CurrencyDisplay.TOMAN,
     defaultPricingMethod: PricingMethod.MARKUP,
     defaultOverheadMethod: OverheadMethod.PERCENT_OF_DIRECT_COST,
