@@ -346,31 +346,21 @@ export const GuidePage: React.FC<GuidePageProps> = ({ onNavigate }) => {
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#3D2417]">
                 <FileSpreadsheet className="w-4 h-4 text-emerald-800 shrink-0" />
-                <span>۳. گزارش‌ها، گزارش سنی ۳۰-۵۰ و خروجی اکسل استیمول‌سافت</span>
+                <span>۳. بخش مستقل گزارش‌ها و خروجی اکسل (استیمول‌سافت)</span>
               </div>
               <p className="text-[11px] text-[#4B3629] leading-relaxed">
-                گزارش سود و زیان تفصیلی سفارش‌های تحویل‌شده، سه‌گانه سود کارگاه و گزارش سنی مطالبات (۰ تا ۳۰ و ۳۰ تا ۵۰ روز) وضعیت نقدینگی را دقیق نشان می‌دهند؛ برای خروجی یک‌جا و استاندارد اکسل از جداول کارگاه، بخش مجزای «خروجی اکسل (استیمول‌سافت)» آماده است.
+                بخش «گزارش‌ها و خروجی اکسل» کاملاً از تنظیمات و پشتیبان جدا شده و شامل سه‌گانه سود و زیان، سود تحویل‌شده‌ها، گزارش سنی مطالبات (۰ تا ۳۰ و ۳۰ تا ۵۰ روز)، گزارش رویدادهای سامانه و تب اختصاصی «خروجی اکسل (استیمول‌سافت)» است.
               </p>
             </div>
             {onNavigate && (
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('reports')}
-                  className="inline-flex items-center justify-center gap-1 rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] hover:bg-[#EFE6D8] px-2 py-1.5 text-[11px] font-medium text-[#3D2417]"
-                >
-                  <span>گزارش‌ها</span>
-                  <ArrowLeft className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('exports')}
-                  className="inline-flex items-center justify-center gap-1 rounded-xs bg-emerald-800 hover:bg-emerald-900 px-2 py-1.5 text-[11px] font-medium text-white"
-                >
-                  <span>خروجی اکسل</span>
-                  <ArrowLeft className="w-3 h-3" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('reports')}
+                className="inline-flex items-center justify-between gap-2 rounded-xs bg-emerald-800 hover:bg-emerald-900 px-2.5 py-1.5 text-[11px] font-medium text-white"
+              >
+                <span>باز کردن گزارش‌ها و خروجی اکسل</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
         </div>

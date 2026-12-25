@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
-import { FileSpreadsheet } from 'lucide-react';
+import { BarChart3, FileSpreadsheet } from 'lucide-react';
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
 import { OrderStatus } from '../../types/domain.ts';
 import {
@@ -16,13 +16,22 @@ import {
   rialsToDisplayDecimal,
   summarizeOrderPayments,
 } from '../../lib/finance/index.ts';
-import { addDaysIso, formatJalaliDate, getJalaliMonthKey, getJalaliMonthName, isoToJalali, todayIsoDate } from '../../lib/dates/jalali.ts';
+import {
+  addDaysIso,
+  formatJalaliDate,
+  formatJalaliDateTime,
+  getJalaliMonthKey,
+  getJalaliMonthName,
+  isoToJalali,
+  todayIsoDate,
+} from '../../lib/dates/jalali.ts';
 import { formatNumberFa, toPersianDigits } from '../../lib/numbers/persian.ts';
 import { downloadExcelXml } from '../../services/exportService.ts';
 import { Dialog } from '../../components/DataState.tsx';
 import { JalaliDatePicker } from '../../components/JalaliDatePicker.tsx';
 import { ORDER_STATUS_LABELS_FA } from '../orders/OrdersPage.tsx';
 import { EXPENSE_CATEGORY_LABELS_FA } from '../expenses/ExpensesPage.tsx';
+import { StimulsoftExcelPage } from '../exports/StimulsoftExcelPage.tsx';
 
 type ReportType =
   | 'sales'
@@ -36,7 +45,8 @@ type ReportType =
   | 'customer_balances'
   | 'cancelled_orders'
   | 'cost_variance'
-  | 'profitable_products';
+  | 'profitable_products'
+  | 'audit_logs';
 
 const REPORT_TITLES: Record<ReportType, string> = {
   sales: 'فروش روزانه و ماهانه',
@@ -51,9 +61,14 @@ const REPORT_TITLES: Record<ReportType, string> = {
   cancelled_orders: 'سفارش‌های لغوشده',
   cost_variance: 'انحراف هزینه واقعی و برآوردی',
   profitable_products: 'محصولات سودآور',
+  audit_logs: 'رویدادهای حساس سامانه',
 };
 
-export const ReportsPage: React.FC = () => {
+interface ReportsPageProps {
+  initialSection?: 'reports' | 'excel';
+}
+
+export const ReportsPage: React.FC<ReportsPageProps> = ({ initialSection = 'reports' }) => {
   const {
     orders,
     customers,
@@ -62,12 +77,14 @@ export const ReportsPage: React.FC = () => {
     purchases,
     payments,
     expenses,
+    auditLogs,
     settings,
     requestedReportType,
     clearRequestedReportType,
   } = useWorkshop();
 
   const today = todayIsoDate();
+  const [section, setSection] = useState<'reports' | 'excel'>(initialSection);
   const [reportType, setReportType] = useState<ReportType>('sales');
   const [fromDate, setFromDate] = useState(addDaysIso(today, -60));
   const [toDate, setToDate] = useState(today);
@@ -80,7 +97,15 @@ export const ReportsPage: React.FC = () => {
   const [selectedAgingCustomerId, setSelectedAgingCustomerId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (requestedReportType && requestedReportType in REPORT_TITLES) {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  useEffect(() => {
+    if (requestedReportType === 'stimulsoft_excel' || requestedReportType === 'exports') {
+      setSection('excel');
+      clearRequestedReportType();
+    } else if (requestedReportType && requestedReportType in REPORT_TITLES) {
+      setSection('reports');
       setReportType(requestedReportType as ReportType);
       clearRequestedReportType();
     }
@@ -604,6 +629,28 @@ export const ReportsPage: React.FC = () => {
           ]),
         };
       }
+
+      case 'audit_logs': {
+        const list = auditLogs.filter((log) => {
+          const isoDay = log.timestamp.slice(0, 10);
+          return (!fromDate || isoDay >= fromDate) && (!toDate || isoDay <= toDate);
+        });
+        return {
+          headers: ['زمان ثبت', 'نوع عملیات', 'بخش', 'شرح رویداد'],
+          rows: list.map((log) => [
+            formatJalaliDateTime(log.timestamp),
+            log.action,
+            log.entityType,
+            log.summary,
+          ]),
+          exportRows: list.map((log) => [
+            formatJalaliDateTime(log.timestamp),
+            log.action,
+            log.entityType,
+            log.summary,
+          ]),
+        };
+      }
     }
   }, [
     reportType,
@@ -619,6 +666,7 @@ export const ReportsPage: React.FC = () => {
     purchases,
     materials,
     expenses,
+    auditLogs,
     orders,
     fromDate,
     toDate,
@@ -658,8 +706,48 @@ export const ReportsPage: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      {/* Report Type Selector & Excel Export */}
-      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-3 no-print">
+      {/* Unified Reports + Stimulsoft Excel Section Header */}
+      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3 flex flex-wrap items-center justify-between gap-2.5 no-print">
+        <div>
+          <h2 className="text-sm font-bold text-[#3D2417]">بخش گزارش‌ها و خروجی اکسل</h2>
+          <p className="text-[11px] text-[#7C6556]">
+            تمام گزارش‌های تحلیلی و مالی کارگاه همراه با خروجی اکسل استاندارد (استیمول‌سافت) در یک بخش مستقل
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-1 rounded-xs bg-[#F3ECE1] p-1">
+          <button
+            type="button"
+            onClick={() => setSection('reports')}
+            className={`inline-flex items-center gap-1.5 rounded-xs px-3 py-1.5 text-xs font-medium transition-colors ${
+              section === 'reports'
+                ? 'bg-[#3D2417] text-[#FFFDF9]'
+                : 'text-[#5C4334] hover:text-[#2A1810]'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>گزارش‌های تحلیلی و مالی</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('excel')}
+            className={`inline-flex items-center gap-1.5 rounded-xs px-3 py-1.5 text-xs font-medium transition-colors ${
+              section === 'excel'
+                ? 'bg-emerald-800 text-white'
+                : 'text-[#5C4334] hover:text-[#2A1810]'
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>خروجی اکسل (استیمول‌سافت)</span>
+          </button>
+        </div>
+      </div>
+
+      {section === 'excel' ? (
+        <StimulsoftExcelPage />
+      ) : (
+        <>
+          {/* Report Type Selector & Excel Export */}
+          <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 flex-1">
             {(Object.keys(REPORT_TITLES) as ReportType[]).map((key) => (
@@ -1172,6 +1260,8 @@ export const ReportsPage: React.FC = () => {
           </div>
         )}
       </Dialog>
+        </>
+      )}
     </div>
   );
 };

@@ -763,10 +763,16 @@ test('Cake app icon, Recharts chart, dedicated Stimulsoft Excel section, Excel-o
   assert.equal(/downloadCsvFile|خروجی CSV|خروجی PDF/.test(reportsSrc), false);
   assert.equal(/downloadCsvFile|خروجی CSV/.test(settingsSrc), false);
   assert.ok(reportsSrc.includes('خروجی اکسل'));
-  assert.ok(appShellSrc.includes("id: 'exports'") && appShellSrc.includes('استیمول‌سافت'));
+  assert.ok(reportsSrc.includes('StimulsoftExcelPage') && reportsSrc.includes('audit_logs'));
+  assert.ok(reportsSrc.includes('۳۰ تا ۵۰ روز') || reportsSrc.includes('aging_receivables'));
+  // Clean two-team separation: sidebar combines Reports & Excel cleanly without separate duplicate nav item,
+  // and Settings & Backup contains ZERO overlapping report cards or Excel exports
+  assert.ok(appShellSrc.includes("id: 'reports'") && appShellSrc.includes('گزارش‌ها و خروجی اکسل'));
+  assert.equal(appShellSrc.includes("id: 'exports'"), false);
   assert.ok(exportsSrc.includes('استیمول‌سافت') && exportsSrc.includes('خروجی اکسل') && exportsSrc.includes('downloadExcelXml'));
-  assert.ok(settingsSrc.includes('buildCustomerAgingReport') && settingsSrc.includes('۳۰ تا ۵۰ روز'));
-  assert.ok(settingsSrc.includes('QUICK_REPORT_LINKS') && settingsSrc.includes('APP_ICON_URL'));
+  assert.equal(settingsSrc.includes('QUICK_REPORT_LINKS'), false);
+  assert.equal(settingsSrc.includes('downloadExcelXml'), false);
+  assert.ok(settingsSrc.includes('APP_ICON_URL') && settingsSrc.includes('lastBackupChecksum'));
 });
 
 test('RBAC for staff & cashiers: authentication, default permissions, strict admin-only settings lock, and inactive account blocking', async () => {
@@ -818,7 +824,7 @@ test('RBAC for staff & cashiers: authentication, default permissions, strict adm
   const badAdmin = await authenticateWorkshopUser({ settings, password: 'Wrong', username: 'admin' });
   assert.equal(badAdmin.ok, false);
 
-  // Cashier login succeeds with own username, sees orders/payments/exports, blocked from settings & expenses
+  // Cashier login succeeds with own username, sees orders/payments/reports(+excel), blocked from settings & expenses
   const cashierRes = await authenticateWorkshopUser({
     settings,
     password: 'Cashier#1234',
@@ -828,6 +834,7 @@ test('RBAC for staff & cashiers: authentication, default permissions, strict adm
   assert.equal(cashierRes.session?.role, UserRole.CASHIER);
   assert.equal(canAccessModule(cashierRes.session, 'orders'), true);
   assert.equal(canAccessModule(cashierRes.session, 'payments'), true);
+  assert.equal(canAccessModule(cashierRes.session, 'reports'), true);
   assert.equal(canAccessModule(cashierRes.session, 'exports'), true);
   assert.equal(canAccessModule(cashierRes.session, 'settings'), false);
   assert.equal(canAccessModule(cashierRes.session, 'expenses'), false);

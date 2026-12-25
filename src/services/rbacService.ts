@@ -19,7 +19,6 @@ export const ALL_APP_MODULES: AppModuleId[] = [
   'expenses',
   'payments',
   'reports',
-  'exports',
   'settings',
   'guide',
   'about',
@@ -40,8 +39,8 @@ export const MODULE_LABELS_FA: Record<AppModuleId, string> = {
   pricing: 'قیمت‌گذاری',
   expenses: 'هزینه‌های کارگاه',
   payments: 'پرداخت‌ها',
-  reports: 'گزارش‌ها',
-  exports: 'خروجی اکسل (استیمول‌سافت)',
+  reports: 'گزارش‌ها و خروجی اکسل',
+  exports: 'خروجی اکسل (در گزارش‌ها)',
   settings: 'تنظیمات و پشتیبان',
   guide: 'راهنمای استفاده',
   about: 'درباره ما',
@@ -60,7 +59,7 @@ export const DEFAULT_ROLE_MODULES: Record<UserRole, AppModuleId[]> = {
     'orders',
     'customers',
     'payments',
-    'exports',
+    'reports',
     'guide',
     'about',
   ],
@@ -106,6 +105,9 @@ export function canAccessModule(
   if (!session) return false;
   if (session.role === UserRole.ADMIN) return true;
   if (moduleId === 'settings') return false;
+  if (moduleId === 'exports') {
+    return session.allowedModules.includes('reports') || session.allowedModules.includes('exports');
+  }
   return session.allowedModules.includes(moduleId);
 }
 

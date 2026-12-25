@@ -1,18 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import Decimal from 'decimal.js';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  BarChart3,
   CheckCircle2,
-  Clock,
   Copy,
   Download,
-  FileSpreadsheet,
   KeyRound,
   Pencil,
   Plus,
   RotateCcw,
-  Search,
   Shield,
   Smartphone,
   Trash2,
@@ -24,7 +19,6 @@ import {
   AppModuleId,
   CurrencyDisplay,
   MaterialPriceMethod,
-  OrderStatus,
   OverheadMethod,
   PriceRoundingStep,
   PricingMethod,
@@ -32,22 +26,9 @@ import {
   UserRole,
   WorkspaceMode,
 } from '../../types/domain.ts';
-import {
-  OVERHEAD_METHOD_LABELS_FA,
-  buildCustomerAgingReport,
-  buildDeliveredOrdersPnlReport,
-  d,
-  formatMoney,
-  getCurrencyLabelFa,
-  rialsToDisplayDecimal,
-} from '../../lib/finance/index.ts';
-import { addDaysIso, formatJalaliDate, formatJalaliDateTime, todayIsoDate } from '../../lib/dates/jalali.ts';
-import { formatNumberFa, toPersianDigits } from '../../lib/numbers/persian.ts';
-import {
-  buildOrdersExcelDataset,
-  downloadExcelXml,
-  downloadJsonFile,
-} from '../../services/exportService.ts';
+import { OVERHEAD_METHOD_LABELS_FA } from '../../lib/finance/index.ts';
+import { formatJalaliDateTime } from '../../lib/dates/jalali.ts';
+import { downloadJsonFile } from '../../services/exportService.ts';
 import { hashPassword, verifyPassword } from '../../services/authService.ts';
 import {
   ASSIGNABLE_STAFF_MODULES,
@@ -58,40 +39,16 @@ import {
 import { APP_ICON_URL, WorkshopRepository } from '../../data/repositories/workshopRepository.ts';
 import { InstallSharePanel } from '../../components/PWAControls.tsx';
 import { Dialog } from '../../components/DataState.tsx';
-import { ORDER_STATUS_LABELS_FA } from '../orders/OrdersPage.tsx';
-
-const QUICK_REPORT_LINKS: Array<{ id: string; title: string; subtitle: string; highlight?: boolean }> = [
-  { id: 'aging_receivables', title: 'گزارش سنی مطالبات (۰-۳۰ و ۳۰-۵۰ روز)', subtitle: 'تفکیک سنی ۰-۳۰، ۳۰-۵۰، ۵۰-۹۰ و بالای ۹۰ روز', highlight: true },
-  { id: 'delivered_pnl', title: 'سود و زیان تفصیلی تحویل‌شده‌ها', subtitle: 'درآمد خالص، بهای تمام‌شده، انحراف و سود نهایی' },
-  { id: 'sales', title: 'فروش روزانه و ماهانه', subtitle: 'روند فروش کارگاه به تفکیک ماه‌های شمسی' },
-  { id: 'order_profit', title: 'سود سفارش‌ها (تفکیک سه‌گانه)', subtitle: 'سود برآوردی، نهایی و تحقق‌یافته نقدی' },
-  { id: 'customer_balances', title: 'مانده حساب مشتریان', subtitle: 'مجموع خرید و مانده دریافتنی هر مشتری' },
-  { id: 'costing', title: 'بهای تمام‌شده سفارش‌ها', subtitle: 'مواد، دستمزد، بسته‌بندی و سربار هر سفارش' },
-  { id: 'purchases', title: 'خرید مواد اولیه', subtitle: 'فهرست فاکتورهای خرید و تامین‌کنندگان' },
-  { id: 'price_changes', title: 'تغییر قیمت مواد اولیه', subtitle: 'مقایسه اولین و آخرین قیمت واحد خرید' },
-  { id: 'expenses', title: 'هزینه‌های کارگاه', subtitle: 'تفکیک هزینه‌های ثابت و متغیر کارگاه' },
-  { id: 'cost_variance', title: 'انحراف هزینه واقعی و برآوردی', subtitle: 'تفاوت هزینه واقعی ثبت‌شده با برآورد' },
-  { id: 'profitable_products', title: 'محصولات سودآور', subtitle: 'رتبه‌بندی محصولات بر اساس حاشیه ناخالص' },
-  { id: 'cancelled_orders', title: 'سفارش‌های لغوشده', subtitle: 'سوابق و علت لغو سفارش‌ها' },
-];
 
 export const SettingsPage: React.FC = () => {
   const {
     settings,
-    auditLogs,
-    orders,
-    customers,
-    payments,
-    expenses,
-    purchases,
     mode,
     repo,
     isAuthenticated,
     demoPermanentlyEnded,
     demoEndedAt,
     endDemoAndStartReal,
-    openReport,
-    setActiveModule,
     refresh,
     notify,
   } = useWorkshop();
@@ -116,10 +73,6 @@ export const SettingsPage: React.FC = () => {
   );
   const [newPassword, setNewPassword] = useState('');
   const [restoreError, setRestoreError] = useState<string | null>(null);
-
-  // Audit log filter & expand state
-  const [auditSearch, setAuditSearch] = useState('');
-  const [showAllAuditLogs, setShowAllAuditLogs] = useState(false);
 
   // Staff & Cashier RBAC state
   const [staffModalOpen, setStaffModalOpen] = useState(false);
@@ -157,60 +110,6 @@ export const SettingsPage: React.FC = () => {
     setRestoreError(null);
   }, [settings, mode]);
 
-  const today = todayIsoDate();
-  const unitLabel = getCurrencyLabelFa(settings.currencyDisplay);
-  const moneyCell = (rials: string | number | Decimal) =>
-    formatMoney(rials, settings.currencyDisplay);
-  const rawDisplayNum = (rials: string | number | Decimal) =>
-    rialsToDisplayDecimal(rials, settings.currencyDisplay).toFixed(0);
-
-  const agingReport = useMemo(
-    () =>
-      buildCustomerAgingReport({
-        orders,
-        customers,
-        payments,
-        asOfDate: today,
-      }),
-    [orders, customers, payments, today]
-  );
-
-  const deliveredPnl = useMemo(
-    () =>
-      buildDeliveredOrdersPnlReport({
-        orders,
-        customers,
-        payments,
-        fromDate: addDaysIso(today, -3650),
-        toDate: today,
-      }),
-    [orders, customers, payments, today]
-  );
-
-  const workshopTotals = useMemo(() => {
-    const activeOrdersCount = orders.filter((o) => o.status !== OrderStatus.CANCELLED).length;
-    const totalExpensesRials = expenses.reduce((acc, e) => acc.plus(d(e.amountRials)), new Decimal(0));
-    const totalPurchasesRials = purchases.reduce((acc, p) => acc.plus(d(p.totalAmountRials)), new Decimal(0));
-    return {
-      activeOrdersCount,
-      totalExpensesRials: totalExpensesRials.toFixed(),
-      totalPurchasesRials: totalPurchasesRials.toFixed(),
-    };
-  }, [orders, expenses, purchases]);
-
-  const filteredAuditLogs = useMemo(() => {
-    const q = auditSearch.trim().toLowerCase();
-    if (!q) return auditLogs;
-    return auditLogs.filter(
-      (log) =>
-        log.summary.toLowerCase().includes(q) ||
-        log.action.toLowerCase().includes(q) ||
-        log.entityType.toLowerCase().includes(q)
-    );
-  }, [auditLogs, auditSearch]);
-
-  const visibleAuditLogs = showAllAuditLogs ? filteredAuditLogs : filteredAuditLogs.slice(0, 12);
-
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     let passwordHash = settings.adminPasswordHash;
@@ -244,82 +143,6 @@ export const SettingsPage: React.FC = () => {
     await refresh();
     setNewPassword('');
     notify('تنظیمات کارگاه با موفقیت ذخیره شد.');
-  };
-
-  const handleExportAgingExcel = () => {
-    const headers = [
-      'مشتری',
-      'تلفن',
-      'سفارش باز',
-      'قدیمی‌ترین سابقه (روز)',
-      `۰ تا ۳۰ روز (${unitLabel})`,
-      `۳۰ تا ۵۰ روز (${unitLabel})`,
-      `۵۰ تا ۹۰ روز (${unitLabel})`,
-      `بالای ۹۰ روز (${unitLabel})`,
-      `جمع مانده (${unitLabel})`,
-    ];
-    const rows = agingReport.rows.map((r) => [
-      r.customerName,
-      r.phone || '',
-      String(r.openOrdersCount),
-      String(r.maxAgeDays),
-      rawDisplayNum(r.bucket0To30Rials),
-      rawDisplayNum(r.bucket30To50Rials),
-      rawDisplayNum(r.bucket50To90Rials),
-      rawDisplayNum(r.bucketOver90Rials),
-      rawDisplayNum(r.totalRemainingRials),
-    ]);
-    downloadExcelXml(`shiriniyar-aging-30-50-${today}.xls`, 'گزارش سنی ۳۰ تا ۵۰', headers, rows);
-    notify('فایل اکسل گزارش سنی مطالبات (۰-۳۰ و ۳۰-۵۰ روز) دانلود شد.');
-  };
-
-  const handleExportDeliveredPnlExcel = () => {
-    const headers = [
-      'شماره سفارش',
-      'تاریخ تحویل',
-      'مشتری',
-      `درآمد خالص (${unitLabel})`,
-      `بهای تمام‌شده (${unitLabel})`,
-      `سود نهایی (${unitLabel})`,
-      'حاشیه سود (درصد)',
-      `مانده دریافتنی (${unitLabel})`,
-    ];
-    const rows = deliveredPnl.rows.map((r) => [
-      r.orderNumber,
-      formatJalaliDate(r.deliveryDate),
-      r.customerName,
-      rawDisplayNum(r.netRevenueRials),
-      rawDisplayNum(r.effectiveProductionCostRials),
-      rawDisplayNum(r.finalProfitRials),
-      r.profitMarginPercent,
-      rawDisplayNum(r.remainingBalanceRials),
-    ]);
-    downloadExcelXml(`shiriniyar-delivered-pnl-${today}.xls`, 'سود و زیان تحویل‌شده', headers, rows);
-    notify('فایل اکسل گزارش سود و زیان تحویل‌شده‌ها دانلود شد.');
-  };
-
-  const handleExportOrdersExcel = () => {
-    const dataset = buildOrdersExcelDataset({
-      orders,
-      customers,
-      payments,
-      currencyDisplay: settings.currencyDisplay,
-      statusLabels: ORDER_STATUS_LABELS_FA,
-    });
-    downloadExcelXml(`shiriniyar-orders-${today}.xls`, 'سفارش‌ها', dataset.headers, dataset.rows);
-    notify('فایل اکسل سفارش‌ها دانلود شد.');
-  };
-
-  const handleExportAuditLogsExcel = () => {
-    const headers = ['زمان ثبت', 'نوع عملیات', 'موجودیت', 'شرح رویداد'];
-    const rows = filteredAuditLogs.map((log) => [
-      formatJalaliDateTime(log.timestamp),
-      log.action,
-      log.entityType,
-      log.summary,
-    ]);
-    downloadExcelXml(`shiriniyar-audit-logs-${today}.xls`, 'رویدادهای سامانه', headers, rows);
-    notify('فایل اکسل گزارش رویدادهای سامانه دانلود شد.');
   };
 
   const staffAccounts = settings.staffAccounts ?? [];
@@ -852,214 +675,6 @@ export const SettingsPage: React.FC = () => {
         )}
       </section>
 
-      {/* Complete Workshop Reports Hub + 30-50 Day Aging Report */}
-      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-[#B86B2B]" />
-            <div>
-              <h3 className="text-sm font-bold text-[#3D2417]">
-                مرکز جامع گزارش‌های کارگاه و گزارش سنی مطالبات (۰ تا ۳۰ و ۳۰ تا ۵۰ روز)
-              </h3>
-              <p className="text-[11px] text-[#7C6556]">
-                دسترسی یک‌جا به خلاصه مالی کارگاه، گزارش سنی بدهی مشتریان و خروجی اکسل
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveModule('exports')}
-              className="inline-flex items-center gap-1.5 rounded-xs bg-emerald-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-900"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              بخش خروجی اکسل (استیمول‌سافت)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModule('reports')}
-              className="rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221]"
-            >
-              ورود به بخش گزارش‌ها
-            </button>
-          </div>
-        </div>
-
-        {/* Live 3-Column Financial & Aging Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          {/* Aging 0-30 & 30-50 Summary */}
-          <div className="rounded-sm border border-amber-300 bg-amber-50/50 p-3 space-y-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-bold text-[#7A4419] flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[#B86B2B]" />
-                گزارش سنی مطالبات (۳۰ تا ۵۰ روز)
-              </span>
-              <span className="text-[11px] text-[#7C6556] tabular-nums">
-                {formatNumberFa(agingReport.summary.openOrdersCount, 0)} سفارش باز
-              </span>
-            </div>
-
-            <div className="space-y-1 text-xs tabular-nums">
-              <div className="flex items-center justify-between">
-                <span className="text-[#5C4334]">بازه ۳۰ تا ۵۰ روز ({formatNumberFa(agingReport.summary.ordersIn30To50Count, 0)} مورد):</span>
-                <span className="font-bold text-[#B86B2B]">{moneyCell(agingReport.summary.bucket30To50Rials)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[#7C6556]">۰ تا ۳۰ روز:</span>
-                <span className="font-semibold text-emerald-800">{moneyCell(agingReport.summary.bucket0To30Rials)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[#7C6556]">۵۰ تا ۹۰ و بالای ۹۰ روز:</span>
-                <span className="font-semibold text-red-700">
-                  {moneyCell(d(agingReport.summary.bucket50To90Rials).plus(d(agingReport.summary.bucketOver90Rials)))}
-                </span>
-              </div>
-              <div className="flex items-center justify-between pt-1 border-t border-amber-200/80 font-bold text-[#3D2417]">
-                <span>جمع کل مطالبات باز:</span>
-                <span>{moneyCell(agingReport.summary.totalRemainingRials)}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => openReport('aging_receivables')}
-                className="flex-1 rounded-xs bg-[#3D2417] px-2.5 py-1.5 text-[11px] font-medium text-[#FFFDF9] hover:bg-[#523221]"
-              >
-                باز کردن گزارش سنی
-              </button>
-              <button
-                type="button"
-                onClick={handleExportAgingExcel}
-                className="inline-flex items-center gap-1 rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
-              >
-                <FileSpreadsheet className="w-3 h-3 text-emerald-700" />
-                خروجی اکسل
-              </button>
-            </div>
-          </div>
-
-          {/* Delivered Orders P&L Summary */}
-          <div className="rounded-sm border border-[#E5D9C8] bg-[#FAF6F0]/70 p-3 space-y-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-bold text-[#3D2417]">سود و زیان تحویل‌شده‌ها</span>
-              <span className="text-[11px] text-[#7C6556] tabular-nums">
-                {formatNumberFa(deliveredPnl.summary.orderCount, 0)} سفارش
-              </span>
-            </div>
-
-            <div className="space-y-1 text-xs tabular-nums">
-              <div className="flex items-center justify-between">
-                <span className="text-[#5C4334]">درآمد خالص:</span>
-                <span className="font-semibold text-[#3D2417]">{moneyCell(deliveredPnl.summary.netRevenueRials)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[#7C6556]">بهای تمام‌شده تولید:</span>
-                <span className="font-medium text-[#5C4334]">{moneyCell(deliveredPnl.summary.totalProductionCostRials)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[#7C6556]">وصولی نقدی:</span>
-                <span className="font-medium text-emerald-800">{moneyCell(deliveredPnl.summary.netCollectedRials)}</span>
-              </div>
-              <div className="flex items-center justify-between pt-1 border-t border-[#E5D9C8] font-bold">
-                <span className="text-[#3D2417]">سود / زیان نهایی:</span>
-                <span className={d(deliveredPnl.summary.finalProfitRials).gte(0) ? 'text-emerald-800' : 'text-red-700'}>
-                  {moneyCell(deliveredPnl.summary.finalProfitRials)}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => openReport('delivered_pnl')}
-                className="flex-1 rounded-xs bg-[#3D2417] px-2.5 py-1.5 text-[11px] font-medium text-[#FFFDF9] hover:bg-[#523221]"
-              >
-                باز کردن سود و زیان
-              </button>
-              <button
-                type="button"
-                onClick={handleExportDeliveredPnlExcel}
-                className="inline-flex items-center gap-1 rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
-              >
-                <FileSpreadsheet className="w-3 h-3 text-emerald-700" />
-                خروجی اکسل
-              </button>
-            </div>
-          </div>
-
-          {/* Orders, Purchases & Expenses Summary */}
-          <div className="rounded-sm border border-[#E5D9C8] bg-[#FAF6F0]/70 p-3 space-y-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-bold text-[#3D2417]">خلاصه عملکرد، خرید و هزینه‌ها</span>
-              <span className="text-[11px] text-[#7C6556] tabular-nums">
-                {formatNumberFa(workshopTotals.activeOrdersCount, 0)} سفارش فعال
-              </span>
-            </div>
-
-            <div className="space-y-1 text-xs tabular-nums">
-              <div className="flex items-center justify-between">
-                <span className="text-[#5C4334]">جمع خرید مواد اولیه:</span>
-                <span className="font-semibold text-[#3D2417]">{moneyCell(workshopTotals.totalPurchasesRials)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[#7C6556]">جمع هزینه‌های کارگاه:</span>
-                <span className="font-medium text-[#5C4334]">{moneyCell(workshopTotals.totalExpensesRials)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[#7C6556]">تعداد مشتریان ثبت‌شده:</span>
-                <span className="font-medium text-[#3D2417]">{formatNumberFa(customers.length, 0)} مشتری</span>
-              </div>
-              <div className="flex items-center justify-between pt-1 border-t border-[#E5D9C8] font-bold text-[#3D2417]">
-                <span>کل پرداخت‌های ثبت‌شده:</span>
-                <span>{formatNumberFa(payments.filter((p) => !p.isVoided).length, 0)} تراکنش</span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={handleExportOrdersExcel}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded-xs bg-emerald-800 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-900"
-              >
-                <FileSpreadsheet className="w-3 h-3" />
-                خروجی اکسل سفارش‌ها
-              </button>
-              <button
-                type="button"
-                onClick={() => openReport('sales')}
-                className="rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
-              >
-                فروش
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* All 12 Reports Grid */}
-        <div className="pt-2 border-t border-[#EFE6D8] space-y-2">
-          <div className="text-xs font-semibold text-[#5C4334]">دسترسی مستقیم به کلیه گزارش‌های نرم‌افزار:</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            {QUICK_REPORT_LINKS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => openReport(item.id)}
-                className={`rounded-xs border px-3 py-2 text-right transition-colors press-tile ${
-                  item.highlight
-                    ? 'border-amber-300 bg-amber-50/70 hover:bg-amber-100/70'
-                    : 'border-[#E5D9C8] bg-[#FAF6F0] hover:bg-[#EFE6D8]'
-                }`}
-              >
-                <div className="text-xs font-bold text-[#3D2417]">{item.title}</div>
-                <div className="text-[11px] text-[#7C6556] mt-0.5 truncate">{item.subtitle}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
       {/* Backup, Checksum Key Issuance & Atomic Restore */}
       <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1168,75 +783,17 @@ export const SettingsPage: React.FC = () => {
         )}
       </div>
 
-      {/* Architecture & Full Audit Log Report */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-[#3D2417]">
-            <Shield className="w-4 h-4 text-[#B86B2B]" />
-            <h3>وضعیت ذخیره‌سازی و امنیت داده‌ها</h3>
-          </div>
-          <p className="text-xs text-[#5C4334] leading-relaxed">
-            {demoPermanentlyEnded
-              ? 'داده‌های واقعی کارگاه شما به‌صورت محلی و مستقل در پایگاه داده IndexedDB مرورگر این دستگاه نگهداری می‌شوند. برای انتقال بین دستگاه‌ها یا نگهداری امن، به‌طور منظم از بخش «پشتیبان‌گیری» فایل خروجی JSON تهیه کنید.'
-              : 'در وضعیت فعلی، داده‌ها به‌صورت محلی در IndexedDB دستگاه نگهداری می‌شوند و پایگاه داده محیط آزمایشی و محیط واقعی کاملاً از یکدیگر مجزا هستند. پیش از شروع بهره‌برداری روزمره، از بخش «پشتیبان‌گیری» نسخه پشتیبان تهیه کنید.'}
-          </p>
+      {/* Local Storage & Data Security Status */}
+      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2">
+        <div className="flex items-center gap-2 text-sm font-bold text-[#3D2417]">
+          <Shield className="w-4 h-4 text-[#B86B2B]" />
+          <h3>وضعیت ذخیره‌سازی و امنیت داده‌ها</h3>
         </div>
-
-        <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-[#3D2417]">
-              گزارش کامل رویدادهای حساس سامانه ({toPersianDigits(filteredAuditLogs.length)} مورد)
-            </h3>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleExportAuditLogsExcel}
-                className="inline-flex items-center gap-1 rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-2.5 py-1 text-[11px] font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
-              >
-                <FileSpreadsheet className="w-3 h-3 text-emerald-700" />
-                خروجی اکسل
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[160px]">
-              <Search className="w-3.5 h-3.5 text-[#7C6556] absolute right-2.5 top-2.5" />
-              <input
-                type="text"
-                value={auditSearch}
-                onChange={(e) => setAuditSearch(e.target.value)}
-                placeholder="جستجو در رویدادها..."
-                className="w-full rounded-xs border border-[#E5D9C8] pr-8 pl-2.5 py-1.5 text-xs bg-[#FFFDF9]"
-              />
-            </div>
-            {filteredAuditLogs.length > 12 && (
-              <button
-                type="button"
-                onClick={() => setShowAllAuditLogs((v) => !v)}
-                className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
-              >
-                {showAllAuditLogs
-                  ? 'نمایش ۱۲ مورد اخیر'
-                  : `نمایش همه (${toPersianDigits(filteredAuditLogs.length)})`}
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-56 overflow-y-auto divide-y divide-[#EFE6D8] text-xs">
-            {visibleAuditLogs.map((log) => (
-              <div key={log.id} className="py-1.5 flex items-center justify-between gap-2">
-                <span className="text-[#2A1810]">{log.summary}</span>
-                <span className="tabular-nums text-[11px] text-[#7C6556] shrink-0">
-                  {formatJalaliDateTime(log.timestamp)}
-                </span>
-              </div>
-            ))}
-            {visibleAuditLogs.length === 0 && (
-              <p className="text-[#7C6556] py-3">هنوز رویداد حساسی مطابق فیلتر ثبت نشده است.</p>
-            )}
-          </div>
-        </div>
+        <p className="text-xs text-[#5C4334] leading-relaxed">
+          {demoPermanentlyEnded
+            ? 'داده‌های واقعی کارگاه شما به‌صورت محلی و مستقل در پایگاه داده IndexedDB مرورگر این دستگاه نگهداری می‌شوند. برای انتقال بین دستگاه‌ها یا نگهداری امن، به‌طور منظم از بخش «پشتیبان‌گیری» بالا فایل JSON تهیه و کلید پشتیبانی را ذخیره کنید.'
+            : 'در وضعیت فعلی، داده‌ها به‌صورت محلی در IndexedDB دستگاه نگهداری می‌شوند و پایگاه داده محیط آزمایشی و محیط واقعی کاملاً از یکدیگر مجزا هستند. پیش از شروع بهره‌برداری روزمره، از بخش «پشتیبان‌گیری» نسخه پشتیبان تهیه کنید.'}
+        </p>
       </div>
 
       {/* Confirmation Dialog for One-Time End Demo */}
