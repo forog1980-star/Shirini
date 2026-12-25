@@ -219,7 +219,10 @@ export const InstallSharePanel: React.FC = () => {
 };
 
 export const InstallShareButton: React.FC = () => {
+  const { isInstalled } = usePWAInstall();
   const [open, setOpen] = useState(false);
+
+  if (isInstalled) return null;
 
   return (
     <>

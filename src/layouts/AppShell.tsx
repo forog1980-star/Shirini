@@ -154,7 +154,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span className="text-[#B86B2B] shrink-0">{USER_ROLE_LABELS_FA[activeUser.role]}</span>
             </div>
           )}
-          {isAdmin && !demoPermanentlyEnded ? (
+          {isAdmin && !demoPermanentlyEnded && (
             <div className="rounded-xs bg-[#F3ECE1] p-1 grid grid-cols-2 gap-1 text-xs">
               <button
                 type="button"
@@ -165,7 +165,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     : 'text-[#7C6556] hover:text-[#2A1810]'
                 }`}
               >
-                داده واقعی
+                محیط کارگاه
               </button>
               <button
                 type="button"
@@ -179,11 +179,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 محیط آزمایشی
               </button>
             </div>
-          ) : demoPermanentlyEnded ? (
-            <div className="rounded-xs border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-medium text-emerald-900 text-center">
-              محیط عملیاتی: داده واقعی کارگاه
-            </div>
-          ) : null}
+          )}
           {hasPasswordConfigured && (
             <button
               type="button"
@@ -334,7 +330,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 );
               })}
             </div>
-            {!demoPermanentlyEnded ? (
+            {!demoPermanentlyEnded && (
               <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-[#EFE6D8]">
                 <button
                   type="button"
@@ -348,7 +344,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       : 'bg-[#FFFDF9] text-[#5C4334] border-[#E5D9C8]'
                   }`}
                 >
-                  داده واقعی کارگاه
+                  محیط کارگاه
                 </button>
                 <button
                   type="button"
@@ -364,12 +360,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 >
                   محیط آزمایشی
                 </button>
-              </div>
-            ) : (
-              <div className="pt-2.5 border-t border-[#EFE6D8]">
-                <div className="rounded-xs border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-medium text-emerald-900 text-center">
-                  محیط عملیاتی فعال: داده واقعی کارگاه
-                </div>
               </div>
             )}
           </div>

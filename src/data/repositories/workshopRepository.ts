@@ -36,6 +36,8 @@ import {
   idbPut,
   idbReplaceAllAtomic,
 } from '../local/indexedDb.ts';
+import { hashPassword } from '../../services/authService.ts';
+import { DEFAULT_ADMIN_PASSWORD } from '../../services/rbacService.ts';
 
 export function createId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -134,8 +136,14 @@ export class WorkshopRepository {
       idbGetAll<AuditLogEntry>(this.mode, 'auditLogs'),
     ]);
 
-    const settings = settingsArr[0] ?? createDefaultSettings();
-    if (settingsArr.length === 0) {
+    let settings = settingsArr[0] ?? createDefaultSettings();
+    if (settingsArr.length === 0 || !settings.adminPasswordHash || !settings.adminPasswordSalt) {
+      const defaultPw = await hashPassword(DEFAULT_ADMIN_PASSWORD);
+      settings = {
+        ...settings,
+        adminPasswordHash: defaultPw.hash,
+        adminPasswordSalt: defaultPw.salt,
+      };
       await idbPut(this.mode, 'settings', settings);
     }
 

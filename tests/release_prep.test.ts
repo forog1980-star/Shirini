@@ -311,3 +311,50 @@ test('UI ergonomics: compact Orders & Materials tables with detail modals, 3-col
   assert.ok(appShellSrc.includes('#28345E'));
 });
 
+test('Default admin password 0000 works out of the box on fresh install and main UI hides واقعى / installed / post-demo clutter', async () => {
+  clearMemoryStoresForTests();
+  const repo = new WorkshopRepository(WorkspaceMode.REAL);
+  const { settings } = await repo.loadAll();
+
+  assert.ok(settings.adminPasswordHash && settings.adminPasswordSalt);
+  const { authenticateWorkshopUser } = await import('../src/services/rbacService.ts');
+
+  const okBlank = await authenticateWorkshopUser({ settings, password: '0000', username: '' });
+  assert.equal(okBlank.ok, true);
+  assert.equal(okBlank.session?.role, 'ADMIN');
+
+  const okPersian = await authenticateWorkshopUser({ settings, password: '۰۰۰۰', username: 'admin' });
+  assert.equal(okPersian.ok, true);
+  assert.equal(okPersian.session?.role, 'ADMIN');
+
+  const bad = await authenticateWorkshopUser({ settings, password: '9999', username: 'admin' });
+  assert.equal(bad.ok, false);
+
+  // Also works even before loadAll hashes password into settings
+  const rawRes = await authenticateWorkshopUser({
+    settings: createDefaultSettings(),
+    password: '0000',
+    username: '',
+  });
+  assert.equal(rawRes.ok, true);
+
+  // Main screens must not show redundant "محیط واقعی" / "داده واقعی" phrases
+  const dashSrc = fs.readFileSync(path.resolve('src/modules/dashboard/DashboardPage.tsx'), 'utf8');
+  const appShellSrc = fs.readFileSync(path.resolve('src/layouts/AppShell.tsx'), 'utf8');
+  const authGateSrc = fs.readFileSync(path.resolve('src/modules/auth/AuthGate.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.resolve('src/modules/settings/SettingsPage.tsx'), 'utf8');
+  const pwaSrc = fs.readFileSync(path.resolve('src/components/PWAControls.tsx'), 'utf8');
+
+  assert.equal(/داده واقعی|محیط واقعی/.test(dashSrc), false);
+  assert.equal(/داده واقعی|محیط واقعی/.test(appShellSrc), false);
+  assert.equal(/داده واقعی|محیط واقعی/.test(authGateSrc), false);
+
+  // Install sections hide when installed (`isInstalled`) and End-Demo card hides when `demoPermanentlyEnded`
+  assert.ok(pwaSrc.includes('if (isInstalled) return null;'));
+  assert.ok(settingsSrc.includes('{!isInstalled && ('));
+  assert.ok(settingsSrc.includes('{!demoPermanentlyEnded && ('));
+
+  clearMemoryStoresForTests();
+});
+
+

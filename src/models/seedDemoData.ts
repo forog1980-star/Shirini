@@ -16,6 +16,8 @@ import { createDefaultLaborActivities } from '../lib/finance/index.ts';
 import { WorkshopRepository } from '../data/repositories/workshopRepository.ts';
 import { idbGetAll } from '../data/local/indexedDb.ts';
 import { isDemoPermanentlyEnded } from '../services/demoCleanupService.ts';
+import { hashPassword } from '../services/authService.ts';
+import { DEFAULT_ADMIN_PASSWORD } from '../services/rbacService.ts';
 
 let demoSeedPromise: Promise<void> | null = null;
 
@@ -45,6 +47,7 @@ async function runDemoSeedInternal(): Promise<void> {
 
   const today = todayIsoDate();
 
+  const defaultDemoPw = await hashPassword(DEFAULT_ADMIN_PASSWORD);
   await repo.saveSettings({
     id: 'workshop_settings',
     workshopName: 'کارگاه قنادی زعفران و پسته (محیط آزمایشی)',
@@ -59,6 +62,8 @@ async function runDemoSeedInternal(): Promise<void> {
     priceRoundingStep: PriceRoundingStep.RIAL_10000,
     defaultTargetMarkupPercent: '45',
     defaultTargetMarginPercent: '32',
+    adminPasswordHash: defaultDemoPw.hash,
+    adminPasswordSalt: defaultDemoPw.salt,
     updatedAt: new Date().toISOString(),
   });
 

@@ -19,8 +19,9 @@ import {
 } from '../types/domain.ts';
 import { WorkshopRepository, createDefaultSettings } from '../data/repositories/workshopRepository.ts';
 import { ensureDemoDataSeeded } from '../models/seedDemoData.ts';
-import { hashPassword } from '../services/authService.ts';
+import { hashPassword, verifyPassword } from '../services/authService.ts';
 import {
+  DEFAULT_ADMIN_PASSWORD,
   USER_ROLE_LABELS_FA,
   authenticateWorkshopUser,
   canAccessModule,
@@ -46,7 +47,7 @@ interface WorkshopContextValue {
   switchMode: (nextMode: WorkspaceMode) => Promise<void>;
   demoPermanentlyEnded: boolean;
   demoEndedAt: string | null;
-  endDemoAndStartReal: () => Promise<{ completedAt: string }>;
+  endDemoAndStartReal: (options?: { grantRealSession?: boolean }) => Promise<{ completedAt: string }>;
   activeModule: ModuleId;
   setActiveModule: (m: ModuleId) => void;
   requestedReportType: string | null;
@@ -58,6 +59,7 @@ interface WorkshopContextValue {
   loading: boolean;
   isAuthenticated: boolean;
   hasPasswordConfigured: boolean;
+  isDefaultAdminPassword: boolean;
   activeUser: ActiveUserSession | null;
   canAccess: (moduleId: ModuleId) => boolean;
   login: (password: string, username?: string) => Promise<boolean>;
@@ -326,7 +328,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       notify(
         nextMode === WorkspaceMode.DEMO
           ? 'محیط آزمایشی با داده‌های نمونه قنادی فعال شد.'
-          : 'محیط واقعی کارگاه فعال شد (داده مستقل از محیط آزمایشی).',
+          : 'محیط کارگاه فعال شد (مستقل از محیط آزمایشی).',
         'info'
       );
     },
@@ -334,6 +336,25 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const hasPasswordConfigured = Boolean(settings.adminPasswordHash && settings.adminPasswordSalt);
+  const [isDefaultAdminPassword, setIsDefaultAdminPassword] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!settings.adminPasswordHash || !settings.adminPasswordSalt) {
+      setIsDefaultAdminPassword(true);
+      return;
+    }
+    void verifyPassword(
+      DEFAULT_ADMIN_PASSWORD,
+      settings.adminPasswordHash,
+      settings.adminPasswordSalt
+    ).then((matched) => {
+      if (active) setIsDefaultAdminPassword(matched);
+    });
+    return () => {
+      active = false;
+    };
+  }, [settings.adminPasswordHash, settings.adminPasswordSalt]);
 
   const canAccess = useCallback(
     (moduleId: ModuleId) => canAccessModule(activeUser, moduleId),
@@ -421,48 +442,72 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     notify('ورود به محیط آزمایشی شیرینی‌یار با داده‌های نمونه انجام شد.', 'info');
   }, [mode, loadWorkspaceData, notify]);
 
-  const endDemoAndStartReal = useCallback(async (): Promise<{ completedAt: string }> => {
-    if (!isAuthenticated || activeUser?.role !== UserRole.ADMIN) {
-      throw new Error('فقط مدیر احراز هویت‌شده مجاز به اجرای این عملیات است.');
-    }
-    const result = await executeEndDemoAndStartReal({
-      localStorageRef: localStorage,
-      sessionStorageRef: sessionStorage,
-      modeStorageKey: MODE_STORAGE_KEY,
-      demoSessionKey: SESSION_AUTH_KEY,
-      realSessionKey: REAL_SESSION_AUTH_KEY,
-    });
+  const endDemoAndStartReal = useCallback(
+    async (options?: { grantRealSession?: boolean }): Promise<{ completedAt: string }> => {
+      if (!isAuthenticated || activeUser?.role !== UserRole.ADMIN) {
+        throw new Error('فقط مدیر احراز هویت‌شده مجاز به اجرای این عملیات است.');
+      }
+      const result = await executeEndDemoAndStartReal({
+        localStorageRef: localStorage,
+        sessionStorageRef: sessionStorage,
+        modeStorageKey: MODE_STORAGE_KEY,
+        demoSessionKey: SESSION_AUTH_KEY,
+        realSessionKey: REAL_SESSION_AUTH_KEY,
+      });
 
-    setDemoPermanentlyEnded(true);
-    setDemoEndedAt(result.completedAt);
-    setModuleHistory([]);
-    setActiveModuleState('dashboard');
+      setDemoPermanentlyEnded(true);
+      setDemoEndedAt(result.completedAt);
+      setModuleHistory([]);
+      setActiveModuleState('dashboard');
 
-    const hasRealSession = sessionStorage.getItem(REAL_SESSION_AUTH_KEY) === '1';
-    if (hasRealSession) {
-      const realRepo = new WorkshopRepository(WorkspaceMode.REAL);
-      await realRepo.logAudit(
-        'DEMO_ENDED',
-        'system',
-        'demo_cleanup',
-        `پایان محیط آزمایشی و حذف پایگاه داده آزمایشی در ${formatJalaliDateTime(result.completedAt)}`
+      // Clear any leftover demo records in memory immediately
+      setCustomers([]);
+      setMaterials([]);
+      setPurchases([]);
+      setProducts([]);
+      setRecipes([]);
+      setOrders([]);
+      setPayments([]);
+      setExpenses([]);
+      setCostPresets([]);
+      setAuditLogs([]);
+
+      if (options?.grantRealSession) {
+        const adminSession = createAdminSession();
+        sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+        sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(adminSession));
+        sessionStorage.setItem(REAL_SESSION_AUTH_KEY, '1');
+        sessionStorage.setItem(REAL_SESSION_USER_KEY, JSON.stringify(adminSession));
+      }
+
+      const hasRealSession = sessionStorage.getItem(REAL_SESSION_AUTH_KEY) === '1';
+      if (hasRealSession) {
+        const realRepo = new WorkshopRepository(WorkspaceMode.REAL);
+        await realRepo.logAudit(
+          'DEMO_ENDED',
+          'system',
+          'demo_cleanup',
+          `پایان محیط آزمایشی و حذف پایگاه داده آزمایشی در ${formatJalaliDateTime(result.completedAt)}`
+        );
+        setActiveUser(readStoredSessionUser(WorkspaceMode.REAL, true, sessionStorage));
+        setIsAuthenticated(true);
+        setMode(WorkspaceMode.REAL);
+        await loadWorkspaceData(WorkspaceMode.REAL);
+      } else {
+        setActiveUser(null);
+        setIsAuthenticated(false);
+        setMode(WorkspaceMode.REAL);
+        await loadWorkspaceData(WorkspaceMode.REAL);
+      }
+
+      notify(
+        `پاک‌سازی محیط آزمایشی با موفقیت انجام شد (${formatJalaliDateTime(result.completedAt)}). برنامه آماده ثبت اطلاعات کارگاه است.`,
+        'success'
       );
-      setActiveUser(readStoredSessionUser(WorkspaceMode.REAL, true, sessionStorage));
-      setIsAuthenticated(true);
-      setMode(WorkspaceMode.REAL);
-      await loadWorkspaceData(WorkspaceMode.REAL);
-    } else {
-      setActiveUser(null);
-      setIsAuthenticated(false);
-      setMode(WorkspaceMode.REAL);
-    }
-
-    notify(
-      `پایان محیط آزمایشی با موفقیت انجام شد (${formatJalaliDateTime(result.completedAt)}). اکنون در محیط واقعی کارگاه هستید.`,
-      'success'
-    );
-    return { completedAt: result.completedAt };
-  }, [isAuthenticated, activeUser, loadWorkspaceData, notify]);
+      return { completedAt: result.completedAt };
+    },
+    [isAuthenticated, activeUser, loadWorkspaceData, notify]
+  );
 
   const logout = useCallback(() => {
     transitionLogoutStorage(sessionStorage);
@@ -495,6 +540,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     loading,
     isAuthenticated,
     hasPasswordConfigured,
+    isDefaultAdminPassword,
     activeUser,
     canAccess,
     login,

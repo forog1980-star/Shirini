@@ -74,6 +74,29 @@ export const DEFAULT_ROLE_MODULES: Record<UserRole, AppModuleId[]> = {
   ],
 };
 
+export const DEFAULT_ADMIN_PASSWORD = '0000';
+
+export function normalizeDigits(input: string): string {
+  return input
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632));
+}
+
+export async function verifyPasswordWithDigitFallback(
+  password: string,
+  expectedHash: string,
+  salt: string
+): Promise<boolean> {
+  if (await verifyPassword(password, expectedHash, salt)) {
+    return true;
+  }
+  const normalized = normalizeDigits(password);
+  if (normalized !== password) {
+    return verifyPassword(normalized, expectedHash, salt);
+  }
+  return false;
+}
+
 export function createAdminSession(): ActiveUserSession {
   return {
     userId: 'admin',
@@ -121,13 +144,21 @@ export async function authenticateWorkshopUser(params: {
   reason?: string;
 }> {
   const { settings, password, username } = params;
-  const normalizedUser = (username ?? '').trim().toLowerCase();
+  const normalizedUser = normalizeDigits(username ?? '').trim().toLowerCase();
 
   if (!normalizedUser || normalizedUser === 'admin' || normalizedUser === 'مدیر') {
     if (!settings.adminPasswordHash || !settings.adminPasswordSalt) {
-      return { ok: false, session: null, reason: 'گذرواژه مدیر هنوز تنظیم نشده است.' };
+      const normalizedPass = normalizeDigits(password).trim();
+      if (password === DEFAULT_ADMIN_PASSWORD || normalizedPass === DEFAULT_ADMIN_PASSWORD) {
+        return { ok: true, session: createAdminSession() };
+      }
+      return {
+        ok: false,
+        session: null,
+        reason: 'گذرواژه پیش‌فرض مدیر چهار صفر (0000) است.',
+      };
     }
-    const ok = await verifyPassword(
+    const ok = await verifyPasswordWithDigitFallback(
       password,
       settings.adminPasswordHash,
       settings.adminPasswordSalt
@@ -138,7 +169,7 @@ export async function authenticateWorkshopUser(params: {
   }
 
   const staff = (settings.staffAccounts ?? []).find(
-    (u) => u.username.trim().toLowerCase() === normalizedUser
+    (u) => normalizeDigits(u.username).trim().toLowerCase() === normalizedUser
   );
   if (!staff) {
     return { ok: false, session: null, reason: 'نام کاربری یا گذرواژه نادرست است.' };
@@ -147,7 +178,7 @@ export async function authenticateWorkshopUser(params: {
     return { ok: false, session: null, reason: 'این حساب کاربری توسط مدیر غیرفعال شده است.' };
   }
 
-  const ok = await verifyPassword(password, staff.passwordHash, staff.passwordSalt);
+  const ok = await verifyPasswordWithDigitFallback(password, staff.passwordHash, staff.passwordSalt);
   if (!ok) {
     return { ok: false, session: null, reason: 'نام کاربری یا گذرواژه نادرست است.' };
   }

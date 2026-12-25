@@ -10,6 +10,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     demoPermanentlyEnded,
     isAuthenticated,
     hasPasswordConfigured,
+    isDefaultAdminPassword,
     loginWithDetails,
     setupAdminPassword,
     enterDemoSession,
@@ -105,34 +106,41 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
 
         {/* Active Workspace Mode Indicator */}
-        <div
-          className={`mb-4 rounded-xs border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
-            isDemoMode
-              ? 'border-[#C89B3C]/50 bg-[#FAF6F0] text-[#7A4419]'
-              : 'border-[#E5D9C8] bg-[#F3ECE1]/60 text-[#3D2417]'
-          }`}
-        >
-          <span className="font-semibold">
-            {isDemoMode ? 'محیط فعال: محیط آزمایشی (داده‌های نمونه مجزا)' : 'محیط فعال: داده واقعی کارگاه'}
-          </span>
-          <span className="text-[11px] opacity-80 shrink-0">
-            {isDemoMode ? 'ایزوله از داده واقعی' : 'پایگاه داده اصلی'}
-          </span>
-        </div>
+        {(!demoPermanentlyEnded || isDemoMode) && (
+          <div
+            className={`mb-4 rounded-xs border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+              isDemoMode
+                ? 'border-[#C89B3C]/50 bg-[#FAF6F0] text-[#7A4419]'
+                : 'border-[#E5D9C8] bg-[#F3ECE1]/60 text-[#3D2417]'
+            }`}
+          >
+            <span className="font-semibold">
+              {isDemoMode ? 'محیط فعال: محیط آزمایشی (داده‌های نمونه مجزا)' : 'محیط فعال: کارگاه شیرینی‌یار'}
+            </span>
+            <span className="text-[11px] opacity-80 shrink-0">
+              {isDemoMode ? 'ایزوله از اطلاعات کارگاه' : 'کارگاه اصلی'}
+            </span>
+          </div>
+        )}
 
         {hasPasswordConfigured ? (
           <form onSubmit={(e) => void handleLogin(e)} className="space-y-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#3D2417]">
               <Lock className="w-4 h-4 text-[#B86B2B] shrink-0" />
-              <span>{isDemoMode ? 'ورود به محیط آزمایشی (قفل‌شده)' : 'ورود کاربر به محیط واقعی کارگاه'}</span>
+              <span>{isDemoMode ? 'ورود به محیط آزمایشی (قفل‌شده)' : 'ورود به کارگاه شیرینی‌یار'}</span>
             </div>
             <p className="text-xs text-[#7C6556] leading-relaxed">
               {isDemoMode
-                ? 'برای بازگشایی محیط آزمایشی، گذرواژه تنظیم‌شده در محیط آزمایشی را وارد کنید یا به محیط واقعی بازگردید.'
+                ? 'برای بازگشایی محیط آزمایشی، گذرواژه محیط آزمایشی را وارد کنید یا به محیط کارگاه بازگردید.'
                 : hasStaffAccounts
-                ? 'مدیر کارگاه با گذرواژه اصلی (نام کاربری خالی) و کارمندان یا صندوق‌داران با نام کاربری و گذرواژه اختصاصی خود وارد شوند.'
-                : 'برای دسترسی به سفارش‌ها، قیمت تمام‌شده و اطلاعات مشتریان کارگاه، گذرواژه مدیر محیط واقعی را وارد کنید.'}
+                ? 'مدیر کارگاه با گذرواژه اصلی (نام کاربری خالی یا admin) و کارمندان یا صندوق‌داران با نام کاربری و گذرواژه اختصاصی خود وارد شوند.'
+                : 'برای دسترسی به سفارش‌ها، قیمت تمام‌شده و اطلاعات مشتریان کارگاه، گذرواژه ورود را وارد کنید.'}
             </p>
+            {isDefaultAdminPassword && !isDemoMode && (
+              <div className="rounded-xs border border-[#C89B3C]/40 bg-[#FAF6F0] px-3 py-2 text-[11px] text-[#5C4334] leading-relaxed">
+                <strong>ورود اولیه مدیر:</strong> نام کاربری را خالی بگذارید (یا <code dir="ltr">admin</code> بنویسید) و گذرواژه را <code dir="ltr" className="font-bold text-[#3D2417]">0000</code> (چهار صفر) وارد کنید. پس از ورود می‌توانید در تنظیمات رمز را تغییر دهید و کاربر جدید بسازید.
+              </div>
+            )}
             <div className="space-y-1">
               <label className="text-xs font-medium text-[#5C4334]">
                 نام کاربری (برای کارمند / صندوق‌دار — مدیر خالی بگذارد)
@@ -152,7 +160,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={isDemoMode ? 'گذرواژه محیط آزمایشی' : 'گذرواژه ورود'}
+                placeholder={isDemoMode ? 'گذرواژه پیش‌فرض: 0000' : isDefaultAdminPassword ? 'پیش‌فرض مدیر: 0000' : 'گذرواژه ورود'}
                 className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-sm outline-none focus:border-[#B86B2B]"
               />
             </div>
@@ -166,7 +174,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 ? 'در حال بررسی...'
                 : isDemoMode
                 ? 'ورود به محیط آزمایشی'
-                : 'ورود به محیط واقعی کارگاه'}
+                : 'ورود به برنامه'}
             </button>
           </form>
         ) : (
@@ -174,13 +182,13 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <div className="flex items-center gap-2 text-sm font-semibold text-[#3D2417]">
               <ShieldCheck className="w-4 h-4 text-[#B86B2B] shrink-0" />
               <span>
-                {isDemoMode ? 'تنظیم گذرواژه محیط آزمایشی' : 'راه‌اندازی اولیه مدیر محیط واقعی'}
+                {isDemoMode ? 'تنظیم گذرواژه محیط آزمایشی' : 'راه‌اندازی اولیه مدیر کارگاه'}
               </span>
             </div>
             <p className="text-xs text-[#7C6556] leading-relaxed">
               {isDemoMode
-                ? 'در محیط آزمایشی هنوز گذرواژه‌ای تعریف نشده است؛ می‌توانید گذرواژه بگذارید یا مستقیم به محیط آزمایشی یا واقعی بروید.'
-                : 'برای حفاظت از اطلاعات مالی و مشتریان محیط واقعی کارگاه، یک گذرواژه برای مدیر تعریف کنید.'}
+                ? 'در محیط آزمایشی هنوز گذرواژه‌ای تعریف نشده است؛ می‌توانید گذرواژه بگذارید یا مستقیم به محیط آزمایشی یا کارگاه بروید.'
+                : 'برای حفاظت از اطلاعات مالی و مشتریان کارگاه، یک گذرواژه برای مدیر تعریف کنید.'}
             </p>
             <div className="space-y-1">
               <label className="text-xs font-medium text-[#5C4334]">نام کارگاه</label>
@@ -219,7 +227,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 ? 'در حال ثبت...'
                 : isDemoMode
                 ? 'ذخیره و ورود به محیط آزمایشی'
-                : 'ذخیره و ورود به محیط واقعی'}
+                : 'ذخیره و ورود به برنامه'}
             </button>
           </form>
         )}
@@ -233,7 +241,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="w-full flex items-center justify-center gap-2 rounded-xs border border-[#3D2417]/30 bg-[#FAF6F0] py-2 px-3 text-xs font-semibold text-[#3D2417] hover:bg-[#EFE6D8] transition-colors"
               >
                 <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                <span>بازگشت به محیط واقعی کارگاه (احراز هویت مستقل)</span>
+                <span>بازگشت به محیط کارگاه (احراز هویت مستقل)</span>
               </button>
               {!hasPasswordConfigured && (
                 <button
@@ -245,7 +253,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </button>
               )}
               <p className="text-[11px] text-[#7C6556] text-center leading-relaxed">
-                انتخاب محیط واقعی همیشه به صفحه ورود مستقل و گذرواژه مدیر محیط واقعی هدایت می‌شود.
+                انتخاب محیط کارگاه همیشه به صفحه ورود مستقل و گذرواژه کاربری هدایت می‌شود.
               </p>
             </>
           ) : !demoPermanentlyEnded ? (
@@ -258,12 +266,12 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 مشاهده محیط آزمایشی (با داده‌های نمونه مجزا)
               </button>
               <p className="text-[11px] text-[#7C6556] text-center leading-relaxed">
-                نسخه آزمایشی از پایگاه داده کاملاً مجزا استفاده می‌کند و داده‌های واقعی شما را تغییر نمی‌دهد.
+                نسخه آزمایشی از پایگاه داده کاملاً مجزا استفاده می‌کند و داده‌های کارگاه شما را تغییر نمی‌دهد.
               </p>
             </>
           ) : (
             <p className="text-[11px] text-[#7C6556] text-center leading-relaxed">
-              نسخه عملیاتی کارگاه فعال است و تمام داده‌ها به‌صورت امن در حافظه محلی دستگاه نگهداری می‌شوند.
+              اطلاعات کارگاه به‌صورت امن در حافظه محلی دستگاه نگهداری می‌شوند.
             </p>
           )}
         </div>

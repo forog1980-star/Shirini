@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
   Copy,
   Download,
   KeyRound,
@@ -29,15 +28,17 @@ import {
 import { OVERHEAD_METHOD_LABELS_FA } from '../../lib/finance/index.ts';
 import { formatJalaliDateTime } from '../../lib/dates/jalali.ts';
 import { downloadJsonFile } from '../../services/exportService.ts';
-import { hashPassword, verifyPassword } from '../../services/authService.ts';
+import { hashPassword } from '../../services/authService.ts';
 import {
   ASSIGNABLE_STAFF_MODULES,
   DEFAULT_ROLE_MODULES,
   MODULE_LABELS_FA,
   USER_ROLE_LABELS_FA,
+  verifyPasswordWithDigitFallback,
 } from '../../services/rbacService.ts';
 import { APP_ICON_URL, WorkshopRepository } from '../../data/repositories/workshopRepository.ts';
 import { InstallSharePanel } from '../../components/PWAControls.tsx';
+import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
 import { Dialog } from '../../components/DataState.tsx';
 
 export const SettingsPage: React.FC = () => {
@@ -46,12 +47,13 @@ export const SettingsPage: React.FC = () => {
     mode,
     repo,
     isAuthenticated,
+    isDefaultAdminPassword,
     demoPermanentlyEnded,
-    demoEndedAt,
     endDemoAndStartReal,
     refresh,
     notify,
   } = useWorkshop();
+  const { isInstalled } = usePWAInstall();
 
   const [workshopName, setWorkshopName] = useState(settings.workshopName);
   const [phone, setPhone] = useState(settings.phone);
@@ -376,20 +378,20 @@ export const SettingsPage: React.FC = () => {
       if (mode === WorkspaceMode.DEMO && requiresRealPassword) {
         const { settings: realSettings } = await new WorkshopRepository(WorkspaceMode.REAL).loadAll();
         if (realSettings.adminPasswordHash && realSettings.adminPasswordSalt) {
-          const ok = await verifyPassword(
+          const ok = await verifyPasswordWithDigitFallback(
             realPasswordInput,
             realSettings.adminPasswordHash,
             realSettings.adminPasswordSalt
           );
           if (!ok) {
-            setEndDemoError('گذرواژه محیط واقعی کارگاه نادرست است.');
+            setEndDemoError('گذرواژه مدیر کارگاه نادرست است (پیش‌فرض اولیه: 0000).');
             setEndDemoRunning(false);
             return;
           }
         }
       }
 
-      await endDemoAndStartReal();
+      await endDemoAndStartReal({ grantRealSession: true });
       setEndDemoOpen(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'خطا در پایان دادن به محیط آزمایشی';
@@ -530,12 +532,14 @@ export const SettingsPage: React.FC = () => {
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium text-[#5C4334]">تغییر گذرواژه مدیر (در صورت نیاز)</label>
+            <label className="text-xs font-medium text-[#5C4334]">
+              تغییر گذرواژه مدیر {isDefaultAdminPassword ? '(فعلاً رمز پیش‌فرض 0000 فعال است)' : '(در صورت نیاز)'}
+            </label>
             <input
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="گذرواژه جدید"
+              placeholder="گذرواژه جدید (حداقل ۴ کاراکتر)"
               className="w-full rounded-xs border border-[#E5D9C8] px-3 py-2 text-sm"
             />
           </div>
@@ -731,35 +735,31 @@ export const SettingsPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Install on Mobile/Desktop & Share Link */}
-      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2.5">
-        <div className="flex items-center gap-2 text-sm font-bold text-[#3D2417]">
-          <Smartphone className="w-4 h-4 text-[#B86B2B]" />
-          <h3>نصب برنامه روی موبایل و کامپیوتر و اشتراک‌گذاری</h3>
-        </div>
-        <InstallSharePanel />
-      </div>
-
-      {/* One-time End Demo & Start Real */}
-      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="space-y-0.5">
-            <h3 className="text-sm font-bold text-[#3D2417] flex items-center gap-2">
-              {demoPermanentlyEnded ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-[#B86B2B] shrink-0" />
-              )}
-              <span>پایان محیط آزمایشی و شروع کار واقعی</span>
-            </h3>
-            <p className="text-xs text-[#5C4334] leading-relaxed">
-              {demoPermanentlyEnded
-                ? 'محیط آزمایشی به‌طور کامل حذف و غیرفعال شده است. برنامه اکنون منحصراً با داده‌های واقعی کارگاه کار می‌کند.'
-                : 'این ابزار یک‌بارمصرف، تمام اطلاعات آزمایشی (پایگاه داده آزمایشی) را به‌طور دائم حذف می‌کند تا کارگاه آماده کار واقعی شود.'}
-            </p>
+      {/* Install on Mobile/Desktop & Share Link (hidden once installed on device) */}
+      {!isInstalled && (
+        <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-sm font-bold text-[#3D2417]">
+            <Smartphone className="w-4 h-4 text-[#B86B2B]" />
+            <h3>نصب برنامه روی موبایل و کامپیوتر و اشتراک‌گذاری</h3>
           </div>
+          <InstallSharePanel />
+        </div>
+      )}
 
-          {!demoPermanentlyEnded ? (
+      {/* One-time End Demo & Start Real (hidden completely once demo is cleaned up) */}
+      {!demoPermanentlyEnded && (
+        <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-bold text-[#3D2417] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#B86B2B] shrink-0" />
+                <span>پایان محیط آزمایشی و شروع کار واقعی</span>
+              </h3>
+              <p className="text-xs text-[#5C4334] leading-relaxed">
+                این ابزار یک‌بارمصرف، تمام اطلاعات آزمایشی (پایگاه داده آزمایشی) را به‌طور دائم حذف می‌کند تا کارگاه آماده ثبت اطلاعات اصلی شود.
+              </p>
+            </div>
+
             <button
               type="button"
               onClick={() => void openEndDemoDialog()}
@@ -767,21 +767,15 @@ export const SettingsPage: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-xs border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-900 hover:bg-red-100 disabled:opacity-50"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              پایان محیط آزمایشی و شروع کار واقعی
+              پاک کردن محیط آزمایشی و شروع کار
             </button>
-          ) : (
-            <div className="rounded-xs border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-medium text-emerald-900">
-              انجام‌شده در {demoEndedAt ? formatJalaliDateTime(demoEndedAt) : 'نسخه فعلی'}
-            </div>
-          )}
-        </div>
-
-        {!demoPermanentlyEnded && (
-          <div className="rounded-xs border border-[#EFE6D8] bg-[#FAF6F0] px-3 py-2 text-[11px] text-[#5C4334] leading-relaxed">
-            <strong>حفاظت از داده‌های واقعی:</strong> در این عملیات فقط پایگاه داده <code dir="ltr">shiriniyar_demo_v1</code> حذف می‌شود و تمام اطلاعات ذخیره‌شده در محیط واقعی کارگاه (<code dir="ltr">shiriniyar_real_v1</code>)، رمز عبور مدیر و تنظیمات کارگاه کاملاً دست‌نخورده باقی می‌مانند.
           </div>
-        )}
-      </div>
+
+          <div className="rounded-xs border border-[#EFE6D8] bg-[#FAF6F0] px-3 py-2 text-[11px] text-[#5C4334] leading-relaxed">
+            <strong>حفاظت از اطلاعات کارگاه:</strong> در این عملیات فقط پایگاه داده آزمایشی (<code dir="ltr">shiriniyar_demo_v1</code>) حذف می‌شود و تمام اطلاعات ذخیره‌شده در کارگاه (<code dir="ltr">shiriniyar_real_v1</code>)، رمز عبور مدیر و تنظیمات کارگاه کاملاً دست‌نخورده باقی می‌مانند.
+          </div>
+        </div>
+      )}
 
       {/* Local Storage & Data Security Status */}
       <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 space-y-2">
@@ -791,8 +785,8 @@ export const SettingsPage: React.FC = () => {
         </div>
         <p className="text-xs text-[#5C4334] leading-relaxed">
           {demoPermanentlyEnded
-            ? 'داده‌های واقعی کارگاه شما به‌صورت محلی و مستقل در پایگاه داده IndexedDB مرورگر این دستگاه نگهداری می‌شوند. برای انتقال بین دستگاه‌ها یا نگهداری امن، به‌طور منظم از بخش «پشتیبان‌گیری» بالا فایل JSON تهیه و کلید پشتیبانی را ذخیره کنید.'
-            : 'در وضعیت فعلی، داده‌ها به‌صورت محلی در IndexedDB دستگاه نگهداری می‌شوند و پایگاه داده محیط آزمایشی و محیط واقعی کاملاً از یکدیگر مجزا هستند. پیش از شروع بهره‌برداری روزمره، از بخش «پشتیبان‌گیری» نسخه پشتیبان تهیه کنید.'}
+            ? 'اطلاعات کارگاه شما به‌صورت محلی و مستقل در پایگاه داده IndexedDB مرورگر این دستگاه نگهداری می‌شوند. برای انتقال بین دستگاه‌ها یا نگهداری امن، به‌طور منظم از بخش «پشتیبان‌گیری» بالا فایل JSON تهیه و کلید پشتیبانی را ذخیره کنید.'
+            : 'در وضعیت فعلی، داده‌ها به‌صورت محلی در IndexedDB دستگاه نگهداری می‌شوند و پایگاه داده محیط آزمایشی و محیط کارگاه کاملاً از یکدیگر مجزا هستند. پیش از شروع بهره‌برداری روزمره، از بخش «پشتیبان‌گیری» نسخه پشتیبان تهیه کنید.'}
         </p>
       </div>
 
@@ -800,7 +794,7 @@ export const SettingsPage: React.FC = () => {
       <Dialog
         open={endDemoOpen}
         onClose={() => !endDemoRunning && setEndDemoOpen(false)}
-        title="تأیید نهایی: پایان محیط آزمایشی و شروع کار واقعی"
+        title="تأیید نهایی: پایان محیط آزمایشی و پاک‌سازی داده‌های نمونه"
         maxWidthClass="max-w-lg"
       >
         <div className="space-y-3 text-xs">
@@ -814,10 +808,10 @@ export const SettingsPage: React.FC = () => {
                 تمام سفارش‌ها، مشتریان، محصولات، مواد اولیه و پرداخت‌های نمونه داخل <strong>محیط آزمایشی</strong> (<code dir="ltr">shiriniyar_demo_v1</code>) به‌طور کامل حذف می‌شوند.
               </li>
               <li>
-                دسترسی و دکمه‌های ورود به محیط آزمایشی برای همیشه در این نصب غیرفعال می‌شوند.
+                دسترسی و دکمه‌های محیط آزمایشی برای همیشه در این نصب حذف می‌شوند تا برنامه آماده ثبت اطلاعات کارگاه باشد.
               </li>
               <li>
-                <strong>اطلاعات محیط واقعی کارگاه</strong> (<code dir="ltr">shiriniyar_real_v1</code>)، تنظیمات و رمز عبور واقعی شما کاملاً محفوظ و دست‌نخورده باقی می‌مانند.
+                <strong>اطلاعات کارگاه</strong> (<code dir="ltr">shiriniyar_real_v1</code>)، تنظیمات و رمز عبور شما کاملاً محفوظ و دست‌نخورده باقی می‌مانند.
               </li>
             </ul>
           </div>
@@ -825,13 +819,13 @@ export const SettingsPage: React.FC = () => {
           {requiresRealPassword && (
             <div className="space-y-1">
               <label className="font-medium text-[#3D2417] block">
-                گذرواژه محیط واقعی کارگاه (برای تأیید هویت مدیر)
+                گذرواژه مدیر کارگاه (برای تأیید هویت — پیش‌فرض اولیه: 0000)
               </label>
               <input
                 type="password"
                 value={realPasswordInput}
                 onChange={(e) => setRealPasswordInput(e.target.value)}
-                placeholder="گذرواژه محیط واقعی را وارد کنید"
+                placeholder="گذرواژه مدیر را وارد کنید"
                 className="w-full rounded-xs border border-[#E5D9C8] px-3 py-2 text-xs"
               />
             </div>
@@ -845,7 +839,7 @@ export const SettingsPage: React.FC = () => {
               className="mt-0.5 accent-[#3D2417]"
             />
             <span className="text-[#2A1810] leading-relaxed">
-              توضیحات را خواندم و تأیید می‌کنم تمام اطلاعات آزمایشی حذف شوند و برنامه به محیط واقعی کارگاه منتقل گردد.
+              توضیحات را خواندم و تأیید می‌کنم تمام اطلاعات آزمایشی حذف شوند و نرم‌افزار آماده ثبت اطلاعات کارگاه گردد.
             </span>
           </label>
 
