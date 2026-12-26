@@ -1,0 +1,363 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Security Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'forog1980@gmail.com';
+    }
+
+    function workshopDoc(workshopId) {
+      return get(/databases/$(database)/documents/workshops/$(workshopId));
+    }
+
+    function memberPath(workshopId, uid) {
+      return /databases/$(database)/documents/workshops/$(workshopId)/members/$(uid);
+    }
+
+    function isWorkshopOwner(workshopId) {
+      return isVerified() && (
+        isBootstrappedAdmin() ||
+        (exists(/databases/$(database)/documents/workshops/$(workshopId)) &&
+          workshopDoc(workshopId).data.ownerId == request.auth.uid)
+      );
+    }
+
+    function isActiveMember(workshopId) {
+      return isVerified() && (
+        isWorkshopOwner(workshopId) ||
+        (exists(memberPath(workshopId, request.auth.uid)) &&
+          get(memberPath(workshopId, request.auth.uid)).data.status == 'ACTIVE')
+      );
+    }
+
+    function memberRole(workshopId) {
+      return isWorkshopOwner(workshopId)
+        ? 'ADMIN'
+        : get(memberPath(workshopId, request.auth.uid)).data.role;
+    }
+
+    function isWorkshopAdmin(workshopId) {
+      return isActiveMember(workshopId) && memberRole(workshopId) == 'ADMIN';
+    }
+
+    function isCashierOrAdmin(workshopId) {
+      return isActiveMember(workshopId) && (memberRole(workshopId) == 'ADMIN' || memberRole(workshopId) == 'CASHIER');
+    }
+
+    function isStaffOrAdmin(workshopId) {
+      return isActiveMember(workshopId) && (memberRole(workshopId) == 'ADMIN' || memberRole(workshopId) == 'STAFF');
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'defaultWorkshopId', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('defaultWorkshopId' in data) || (data.defaultWorkshopId is string && data.defaultWorkshopId.size() <= 128))
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidWorkshop(data, workshopId) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == workshopId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidMember(data, memberUid) {
+      return data.keys().hasAll(['userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == memberUid && isValidId(data.userId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['ADMIN', 'CASHIER', 'STAFF']
+        && data.status in ['ACTIVE', 'PENDING', 'REVOKED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidSettingsDoc(data, docId) {
+      return docId == 'workshop_settings'
+        && data.keys().hasAll(['id', 'workshopName', 'currencyDisplay', 'syncedByUid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workshopName', 'phone', 'address', 'currencyDisplay',
+          'defaultPricingMethod', 'defaultOverheadMethod', 'defaultOverheadValue',
+          'defaultMaterialPriceMethod', 'priceRoundingStep',
+          'defaultTargetMarkupPercent', 'defaultTargetMarginPercent',
+          'syncedByUid', 'updatedAt'
+        ])
+        && data.id is string && data.id == 'workshop_settings'
+        && data.workshopName is string && data.workshopName.size() >= 1 && data.workshopName.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 60))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 400))
+        && data.currencyDisplay in ['RIAL', 'TOMAN']
+        && (!('defaultPricingMethod' in data) || data.defaultPricingMethod in ['MARKUP', 'MARGIN'])
+        && (!('defaultOverheadMethod' in data) || data.defaultOverheadMethod in [
+          'FIXED_PER_ORDER', 'PER_PRODUCTION_HOUR', 'PER_UNIT_COUNT', 'PERCENT_OF_DIRECT_COST'
+        ])
+        && (!('defaultOverheadValue' in data) || (data.defaultOverheadValue is string && data.defaultOverheadValue.size() <= 40))
+        && (!('defaultMaterialPriceMethod' in data) || data.defaultMaterialPriceMethod in ['WEIGHTED_AVERAGE', 'LATEST_PRICE'])
+        && (!('priceRoundingStep' in data) || data.priceRoundingStep in ['NONE', '1000', '10000', '50000'])
+        && (!('defaultTargetMarkupPercent' in data) || (data.defaultTargetMarkupPercent is string && data.defaultTargetMarkupPercent.size() <= 40))
+        && (!('defaultTargetMarginPercent' in data) || (data.defaultTargetMarginPercent is string && data.defaultTargetMarginPercent.size() <= 40))
+        && data.syncedByUid is string && data.syncedByUid == request.auth.uid && isValidId(data.syncedByUid)
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidSyncedEntity(data, workshopId, docId) {
+      return data.keys().hasAll(['id', 'workshopId', 'entity', 'syncedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'workshopId', 'entity', 'syncedByUid', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.workshopId is string && data.workshopId == workshopId && isValidId(data.workshopId)
+        && data.entity is map
+        && data.entity.size() >= 1 && data.entity.size() <= 40
+        && data.syncedByUid is string && data.syncedByUid == request.auth.uid && isValidId(data.syncedByUid)
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // ---------- /users/{userId} (PII strictly owner-only) ----------
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isBootstrappedAdmin());
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId);
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'defaultWorkshopId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---------- /workshops/{workshopId} ----------
+    match /workshops/{workshopId} {
+      allow get: if isVerified() && isValidId(workshopId) && isActiveMember(workshopId);
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isVerified()
+        && isValidId(workshopId)
+        && isValidWorkshop(incoming(), workshopId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerified()
+        && isValidId(workshopId)
+        && isValidWorkshop(incoming(), workshopId)
+        && isWorkshopOwner(workshopId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(workshopId) && isWorkshopOwner(workshopId);
+
+      // Members & RBAC
+      match /members/{memberUid} {
+        allow get: if isVerified()
+          && isValidId(workshopId) && isValidId(memberUid)
+          && (request.auth.uid == memberUid || isWorkshopOwner(workshopId));
+        allow list: if isVerified() && isWorkshopOwner(workshopId);
+        allow create: if isVerified()
+          && isValidId(workshopId) && isValidId(memberUid)
+          && isValidMember(incoming(), memberUid)
+          && incoming().createdAt == request.time
+          && (
+            isWorkshopOwner(workshopId) ||
+            (
+              existsAfter(/databases/$(database)/documents/workshops/$(workshopId)) &&
+              getAfter(/databases/$(database)/documents/workshops/$(workshopId)).data.ownerId == request.auth.uid &&
+              memberUid == request.auth.uid &&
+              incoming().role == 'ADMIN' &&
+              incoming().status == 'ACTIVE'
+            ) ||
+            (
+              memberUid == request.auth.uid &&
+              incoming().role == 'STAFF' &&
+              incoming().status == 'PENDING'
+            )
+          );
+        allow update: if isVerified()
+          && isValidId(workshopId) && isValidId(memberUid)
+          && isValidMember(incoming(), memberUid)
+          && isWorkshopOwner(workshopId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'status', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(memberUid) && isWorkshopOwner(workshopId);
+      }
+
+      // Settings (no secret hashes or base64 logos)
+      match /settings/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId);
+        allow create: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSettingsDoc(incoming(), docId)
+          && isWorkshopAdmin(workshopId);
+        allow update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSettingsDoc(incoming(), docId)
+          && isWorkshopAdmin(workshopId)
+          && incoming().id == existing().id;
+        allow delete: if false;
+      }
+
+      // Customers (PII protected by active membership)
+      match /customers/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isCashierOrAdmin(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Materials
+      match /materials/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isActiveMember(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Purchases
+      match /purchases/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isWorkshopAdmin(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Stock Adjustments (stocktake, waste, delivery deduction, quick sale)
+      match /stockAdjustments/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isActiveMember(workshopId);
+        allow update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isWorkshopAdmin(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Products
+      match /products/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isStaffOrAdmin(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Recipes
+      match /recipes/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isStaffOrAdmin(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Orders
+      match /orders/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isActiveMember(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Payments
+      match /payments/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isCashierOrAdmin(workshopId);
+        allow delete: if false;
+      }
+
+      // Expenses
+      match /expenses/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isWorkshopAdmin(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Cost Presets
+      match /costPresets/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create, update: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isWorkshopAdmin(workshopId);
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+
+      // Audit Logs (append-only for active members)
+      match /auditLogs/{docId} {
+        allow get: if isVerified() && isValidId(workshopId) && isValidId(docId) && isActiveMember(workshopId);
+        allow list: if isVerified() && isActiveMember(workshopId) && resource.data.workshopId == workshopId;
+        allow create: if isVerified()
+          && isValidId(workshopId) && isValidId(docId)
+          && isValidSyncedEntity(incoming(), workshopId, docId)
+          && isActiveMember(workshopId);
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(workshopId) && isValidId(docId) && isWorkshopAdmin(workshopId);
+      }
+    }
+  }
+}

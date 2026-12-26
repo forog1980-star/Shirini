@@ -16,6 +16,8 @@ import {
   PricingMethod,
   Product,
   Recipe,
+  StockAdjustment,
+  StockAdjustmentType,
   UnitType,
   WorkshopExpense,
   WorkshopSettings,
@@ -24,6 +26,7 @@ import {
 import {
   buildOrderSnapshot,
   calculatePurchaseUnitPrices,
+  convertUnitQuantity,
   d,
   summarizeOrderPayments,
   toPrimaryUnit,
@@ -32,6 +35,7 @@ import { todayIsoDate } from '../../lib/dates/jalali.ts';
 import {
   idbDelete,
   idbGetAll,
+  idbGetAllStores,
   idbGetById,
   idbPut,
   idbReplaceAllAtomic,
@@ -81,6 +85,7 @@ export interface SnapshotAllData {
   customers: Customer[];
   materials: Material[];
   purchases: MaterialPurchase[];
+  stockAdjustments: StockAdjustment[];
   products: Product[];
   recipes: Recipe[];
   orders: Order[];
@@ -109,32 +114,35 @@ export class WorkshopRepository {
     await idbPut(this.mode, 'auditLogs', entry);
   }
 
+  async loadSettingsOnly(): Promise<WorkshopSettings> {
+    const settingsArr = await idbGetAll<WorkshopSettings>(this.mode, 'settings');
+    let settings = settingsArr[0] ?? createDefaultSettings();
+    if (settingsArr.length === 0 || !settings.adminPasswordHash || !settings.adminPasswordSalt) {
+      const defaultPw = await hashPassword(DEFAULT_ADMIN_PASSWORD);
+      settings = {
+        ...settings,
+        adminPasswordHash: defaultPw.hash,
+        adminPasswordSalt: defaultPw.salt,
+      };
+      await idbPut(this.mode, 'settings', settings);
+    }
+    return settings;
+  }
+
   async loadAll(): Promise<SnapshotAllData> {
-    const [
-      settingsArr,
-      customers,
-      materials,
-      purchases,
-      products,
-      recipes,
-      orders,
-      payments,
-      expenses,
-      costPresets,
-      auditLogs,
-    ] = await Promise.all([
-      idbGetAll<WorkshopSettings>(this.mode, 'settings'),
-      idbGetAll<Customer>(this.mode, 'customers'),
-      idbGetAll<Material>(this.mode, 'materials'),
-      idbGetAll<MaterialPurchase>(this.mode, 'purchases'),
-      idbGetAll<Product>(this.mode, 'products'),
-      idbGetAll<Recipe>(this.mode, 'recipes'),
-      idbGetAll<Order>(this.mode, 'orders'),
-      idbGetAll<Payment>(this.mode, 'payments'),
-      idbGetAll<WorkshopExpense>(this.mode, 'expenses'),
-      idbGetAll<CostPreset>(this.mode, 'costPresets'),
-      idbGetAll<AuditLogEntry>(this.mode, 'auditLogs'),
-    ]);
+    const all = await idbGetAllStores(this.mode);
+    const settingsArr = all.settings as WorkshopSettings[];
+    const customers = all.customers as Customer[];
+    const materials = all.materials as Material[];
+    const purchases = all.purchases as MaterialPurchase[];
+    const stockAdjustments = (all.stockAdjustments ?? []) as StockAdjustment[];
+    const products = all.products as Product[];
+    const recipes = all.recipes as Recipe[];
+    const orders = all.orders as Order[];
+    const payments = all.payments as Payment[];
+    const expenses = all.expenses as WorkshopExpense[];
+    const costPresets = all.costPresets as CostPreset[];
+    const auditLogs = all.auditLogs as AuditLogEntry[];
 
     let settings = settingsArr[0] ?? createDefaultSettings();
     if (settingsArr.length === 0 || !settings.adminPasswordHash || !settings.adminPasswordSalt) {
@@ -152,6 +160,9 @@ export class WorkshopRepository {
       customers: customers.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       materials: materials.sort((a, b) => a.name.localeCompare(b.name, 'fa')),
       purchases: purchases.sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate)),
+      stockAdjustments: stockAdjustments.sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
+      ),
       products: products.sort((a, b) => a.name.localeCompare(b.name, 'fa')),
       recipes: recipes.sort((a, b) => b.version - a.version),
       orders: orders.sort((a, b) => b.orderDate.localeCompare(a.orderDate) || b.createdAt.localeCompare(a.createdAt)),
@@ -264,6 +275,158 @@ export class WorkshopRepository {
     await idbPut(this.mode, 'purchases', purchase);
     await idbPut(this.mode, 'materials', updatedMaterial);
     return purchase;
+  }
+
+  // Stocktake, Waste & Manual Adjustments
+  async recordStockAdjustment(input: {
+    materialId: string;
+    date?: string;
+    type: StockAdjustmentType;
+    /** For STOCKTAKE: exact counted quantity. For WASTE/CORRECTION: magnitude or signed delta. */
+    quantity: string;
+    unit: UnitType;
+    reason: string;
+    relatedOrderId?: string;
+  }): Promise<StockAdjustment> {
+    const material = await idbGetById<Material>(this.mode, 'materials', input.materialId);
+    if (!material) throw new Error('ماده اولیه انتخاب‌شده یافت نشد.');
+    const qtyPrimary = toPrimaryUnit(input.quantity, input.unit, material);
+    const prevStock = d(material.currentStock);
+
+    let delta = d(0);
+    let nextStock = prevStock;
+    if (input.type === StockAdjustmentType.STOCKTAKE) {
+      nextStock = qtyPrimary;
+      if (nextStock.lt(0)) {
+        throw new Error('مقدار شمارش انبار نمی‌تواند منفی باشد.');
+      }
+      delta = nextStock.minus(prevStock);
+    } else if (
+      input.type === StockAdjustmentType.WASTE ||
+      input.type === StockAdjustmentType.ORDER_DELIVERY ||
+      input.type === StockAdjustmentType.QUICK_SALE
+    ) {
+      delta = qtyPrimary.abs().neg();
+      nextStock = prevStock.plus(delta);
+    } else {
+      delta = qtyPrimary;
+      nextStock = prevStock.plus(delta);
+    }
+
+    const now = new Date().toISOString();
+    const adjustment: StockAdjustment = {
+      id: createId('adj'),
+      materialId: material.id,
+      date: input.date || todayIsoDate(),
+      type: input.type,
+      previousStockPrimary: prevStock.toFixed(),
+      deltaPrimary: delta.toFixed(),
+      newStockPrimary: nextStock.toFixed(),
+      reason: input.reason.trim() || 'اصلاح موجودی انبار',
+      relatedOrderId: input.relatedOrderId,
+      createdAt: now,
+    };
+
+    await idbPut(this.mode, 'stockAdjustments', adjustment);
+    await idbPut(this.mode, 'materials', {
+      ...material,
+      currentStock: nextStock.toFixed(),
+      updatedAt: now,
+    });
+    await this.logAudit(
+      `STOCK_${input.type}`,
+      'materials',
+      material.id,
+      `${material.name}: تغییر موجودی ${delta.toFixed()} (${adjustment.reason})`
+    );
+    return adjustment;
+  }
+
+  private async deductInventoryForOrder(
+    order: Order,
+    type: StockAdjustmentType.ORDER_DELIVERY | StockAdjustmentType.QUICK_SALE,
+    reasonPrefix: string
+  ): Promise<{
+    inventoryDeductedAt: string;
+    inventoryDeductions: Array<{ materialId: string; materialName: string; qtyPrimary: string }>;
+  }> {
+    const [materials, products, recipes, purchases, settingsArr] = await Promise.all([
+      idbGetAll<Material>(this.mode, 'materials'),
+      idbGetAll<Product>(this.mode, 'products'),
+      idbGetAll<Recipe>(this.mode, 'recipes'),
+      idbGetAll<MaterialPurchase>(this.mode, 'purchases'),
+      idbGetAll<WorkshopSettings>(this.mode, 'settings'),
+    ]);
+    const settings = settingsArr[0] ?? createDefaultSettings();
+    const snapshot =
+      order.snapshot ??
+      buildOrderSnapshot({
+        order,
+        products,
+        recipes,
+        materials,
+        purchases,
+        priceMethod: settings.defaultMaterialPriceMethod,
+        overheadMethod: settings.defaultOverheadMethod,
+        overheadValue: settings.defaultOverheadValue,
+        packagingCostRials: '0',
+      });
+
+    const materialMap = new Map(materials.map((m) => [m.id, m]));
+    const deductByMaterial = new Map<string, ReturnType<typeof d>>();
+
+    for (const im of snapshot.itemMaterials) {
+      const mat = materialMap.get(im.materialId);
+      if (!mat) continue;
+      let qtyPrim = d(im.consumedQuantity);
+      try {
+        qtyPrim = convertUnitQuantity(im.consumedQuantity, im.consumptionUnit, mat.primaryUnit, mat);
+      } catch {
+        // fallback if custom units mismatch
+      }
+      if (qtyPrim.lte(0)) continue;
+      const prev = deductByMaterial.get(mat.id) ?? d(0);
+      deductByMaterial.set(mat.id, prev.plus(qtyPrim));
+    }
+
+    const now = new Date().toISOString();
+    const today = todayIsoDate();
+    const deductions: Array<{ materialId: string; materialName: string; qtyPrimary: string }> = [];
+
+    for (const [matId, totalQtyPrim] of deductByMaterial.entries()) {
+      const mat = materialMap.get(matId);
+      if (!mat) continue;
+      const prevStock = d(mat.currentStock);
+      const nextStock = prevStock.minus(totalQtyPrim);
+      const adj: StockAdjustment = {
+        id: createId('adj'),
+        materialId: mat.id,
+        date: today,
+        type,
+        previousStockPrimary: prevStock.toFixed(),
+        deltaPrimary: totalQtyPrim.neg().toFixed(),
+        newStockPrimary: nextStock.toFixed(),
+        reason: `${reasonPrefix} ${order.orderNumber}`,
+        relatedOrderId: order.id,
+        createdAt: now,
+      };
+      await idbPut(this.mode, 'stockAdjustments', adj);
+      await idbPut(this.mode, 'materials', {
+        ...mat,
+        currentStock: nextStock.toFixed(),
+        updatedAt: now,
+      });
+      deductions.push({
+        materialId: mat.id,
+        materialName: mat.name,
+        qtyPrimary: totalQtyPrim.toFixed(),
+      });
+    }
+
+    return {
+      inventoryDeductedAt: now,
+      inventoryDeductions: deductions,
+    };
   }
 
   // Products & Recipes
@@ -465,10 +628,54 @@ export class WorkshopRepository {
       return this.confirmOrderWithSnapshot(orderId);
     }
 
+    let finalSnapshot = order.snapshot;
+    let inventoryDeductedAt = order.inventoryDeductedAt;
+    let inventoryDeductions = order.inventoryDeductions;
+    let statusNote = note.trim() || 'تغییر وضعیت سفارش';
+
+    // Automatically deduct raw materials ONLY when transitioning to DELIVERED (once, idempotently)
+    if (newStatus === OrderStatus.DELIVERED && !order.inventoryDeductedAt) {
+      if (!finalSnapshot) {
+        const [settingsArr, products, recipes, materials, purchases] = await Promise.all([
+          idbGetAll<WorkshopSettings>(this.mode, 'settings'),
+          idbGetAll<Product>(this.mode, 'products'),
+          idbGetAll<Recipe>(this.mode, 'recipes'),
+          idbGetAll<Material>(this.mode, 'materials'),
+          idbGetAll<MaterialPurchase>(this.mode, 'purchases'),
+        ]);
+        const settings = settingsArr[0] ?? createDefaultSettings();
+        finalSnapshot = buildOrderSnapshot({
+          order,
+          products,
+          recipes,
+          materials,
+          purchases,
+          priceMethod: settings.defaultMaterialPriceMethod,
+          overheadMethod: settings.defaultOverheadMethod,
+          overheadValue: settings.defaultOverheadValue,
+          packagingCostRials: '0',
+        });
+      }
+      const orderWithSnap: Order = { ...order, snapshot: finalSnapshot };
+      const ded = await this.deductInventoryForOrder(
+        orderWithSnap,
+        StockAdjustmentType.ORDER_DELIVERY,
+        'کسر خودکار بابت تحویل سفارش'
+      );
+      inventoryDeductedAt = ded.inventoryDeductedAt;
+      inventoryDeductions = ded.inventoryDeductions;
+      if (ded.inventoryDeductions.length > 0 && !note.trim()) {
+        statusNote = `تحویل سفارش و کسر خودکار ${ded.inventoryDeductions.length} قلم ماده اولیه از انبار`;
+      }
+    }
+
     const now = new Date().toISOString();
     const updated: Order = {
       ...order,
       status: newStatus,
+      snapshot: finalSnapshot,
+      inventoryDeductedAt,
+      inventoryDeductions,
       history: [
         ...order.history,
         {
@@ -476,13 +683,148 @@ export class WorkshopRepository {
           timestamp: now,
           fromStatus: order.status,
           toStatus: newStatus,
-          note: note.trim() || 'تغییر وضعیت سفارش',
+          note: statusNote,
         },
       ],
       updatedAt: now,
     };
     await idbPut(this.mode, 'orders', updated);
+    if (newStatus === OrderStatus.DELIVERED && !order.inventoryDeductedAt) {
+      await this.logAudit(
+        'DELIVER_ORDER',
+        'orders',
+        updated.id,
+        `تحویل سفارش ${updated.orderNumber} و کسر خودکار موجودی (${inventoryDeductions?.length ?? 0} قلم)`
+      );
+    }
     return updated;
+  }
+
+  /**
+   * Registers a quick walk-in retail sale as an immediately DELIVERED order,
+   * captures its financial snapshot, deducts ingredients from inventory, and records full payment.
+   */
+  async registerQuickSale(input: {
+    items: Array<{ productId: string; quantity: number; unitSellingPriceRials?: string }>;
+    paymentMethod: Payment['method'];
+    discountRials?: string;
+    customerName?: string;
+    notes?: string;
+  }): Promise<{ order: Order; payment: Payment }> {
+    if (!input.items.length) {
+      throw new Error('حداقل یک محصول برای فروش سریع انتخاب کنید.');
+    }
+    const [customers, products, recipes, materials, purchases, settingsArr] = await Promise.all([
+      idbGetAll<Customer>(this.mode, 'customers'),
+      idbGetAll<Product>(this.mode, 'products'),
+      idbGetAll<Recipe>(this.mode, 'recipes'),
+      idbGetAll<Material>(this.mode, 'materials'),
+      idbGetAll<MaterialPurchase>(this.mode, 'purchases'),
+      idbGetAll<WorkshopSettings>(this.mode, 'settings'),
+    ]);
+    const settings = settingsArr[0] ?? createDefaultSettings();
+    const prodMap = new Map(products.map((p) => [p.id, p]));
+
+    const wantedName = input.customerName?.trim() || 'مشتری حضوری';
+    let customer = customers.find((c) => c.name === wantedName);
+    if (!customer) {
+      customer = await this.saveCustomer({
+        name: wantedName,
+        phone: '',
+        address: '',
+        notes: 'ثبت‌شده از بخش فروش سریع حضوری',
+      });
+    }
+
+    const orderItems: Order['items'] = input.items.map((row) => {
+      const prod = prodMap.get(row.productId);
+      if (!prod) throw new Error('محصول انتخاب‌شده یافت نشد.');
+      const unitPrice = d(row.unitSellingPriceRials ?? prod.suggestedPriceRials);
+      const qty = Math.max(1, Math.round(row.quantity));
+      const activeRecipe =
+        recipes.find((r) => r.id === prod.defaultRecipeId) ??
+        recipes.find((r) => r.productId === prod.id && r.isActive);
+      return {
+        id: createId('oi'),
+        productId: prod.id,
+        productName: prod.name,
+        recipeId: activeRecipe?.id,
+        recipeVersion: activeRecipe?.version,
+        quantity: qty,
+        unitSellingPriceRials: unitPrice.toFixed(),
+        lineTotalRials: unitPrice.mul(qty).toFixed(),
+      };
+    });
+
+    const today = todayIsoDate();
+    const discount = d(input.discountRials ?? '0');
+    const created = await this.saveOrder({
+      customerId: customer.id,
+      orderDate: today,
+      deliveryDate: today,
+      notes: input.notes?.trim() || 'فروش سریع حضوری',
+      status: OrderStatus.REGISTERED,
+      items: orderItems,
+      discountRials: discount.toFixed(),
+      deliveryFeeRials: '0',
+      commissionRials: '0',
+    });
+
+    const snapshot = buildOrderSnapshot({
+      order: created,
+      products,
+      recipes,
+      materials,
+      purchases,
+      priceMethod: settings.defaultMaterialPriceMethod,
+      overheadMethod: settings.defaultOverheadMethod,
+      overheadValue: settings.defaultOverheadValue,
+      packagingCostRials: '0',
+    });
+    const snappedOrder: Order = { ...created, snapshot, isQuickSale: true };
+    const ded = await this.deductInventoryForOrder(
+      snappedOrder,
+      StockAdjustmentType.QUICK_SALE,
+      'کسر خودکار فروش سریع'
+    );
+
+    const now = new Date().toISOString();
+    const finalOrder: Order = {
+      ...snappedOrder,
+      status: OrderStatus.DELIVERED,
+      inventoryDeductedAt: ded.inventoryDeductedAt,
+      inventoryDeductions: ded.inventoryDeductions,
+      history: [
+        ...created.history,
+        {
+          id: createId('hist'),
+          timestamp: now,
+          fromStatus: OrderStatus.REGISTERED,
+          toStatus: OrderStatus.DELIVERED,
+          note: 'فروش سریع حضوری (تحویل و تسویه آنی)',
+        },
+      ],
+      updatedAt: now,
+    };
+    await idbPut(this.mode, 'orders', finalOrder);
+
+    const payment = await this.registerPayment({
+      orderId: finalOrder.id,
+      paymentDate: today,
+      amountRials: finalOrder.totalAmountRials,
+      type: PaymentType.PAYMENT,
+      method: input.paymentMethod,
+      referenceCode: 'QUICK',
+      notes: 'تسویه آنی فروش سریع حضوری',
+    });
+
+    await this.logAudit(
+      'QUICK_SALE',
+      'orders',
+      finalOrder.id,
+      `فروش سریع حضوری ${finalOrder.orderNumber} به مبلغ ${finalOrder.totalAmountRials} ریال`
+    );
+    return { order: finalOrder, payment };
   }
 
   async cancelOrder(orderId: string, reason: string, cancelDateIso = todayIsoDate()): Promise<Order> {
@@ -696,6 +1038,7 @@ export class WorkshopRepository {
       customers: candidate.data.customers,
       materials: candidate.data.materials,
       purchases: candidate.data.purchases,
+      stockAdjustments: candidate.data.stockAdjustments ?? [],
       products: candidate.data.products,
       recipes: candidate.data.recipes,
       orders: candidate.data.orders,
@@ -706,5 +1049,51 @@ export class WorkshopRepository {
     });
 
     await this.logAudit('RESTORE_BACKUP', 'settings', 'workshop_settings', 'بازیابی کامل نسخه پشتیبان');
+  }
+
+  /**
+   * Safely merges a pulled Firestore cloud snapshot into local IndexedDB
+   * while preserving local-only auth hashes, staff passwords, and base64 logo.
+   */
+  async applyPulledCloudData(pulled: {
+    settingsPatch: Partial<WorkshopSettings> | null;
+    customers: Customer[];
+    materials: Material[];
+    purchases: MaterialPurchase[];
+    stockAdjustments: StockAdjustment[];
+    products: Product[];
+    recipes: Recipe[];
+    orders: Order[];
+    payments: Payment[];
+    expenses: WorkshopExpense[];
+    costPresets: CostPreset[];
+    auditLogs: AuditLogEntry[];
+  }): Promise<void> {
+    const localSettings = await this.loadSettingsOnly();
+    const mergedSettings: WorkshopSettings = {
+      ...localSettings,
+      ...(pulled.settingsPatch
+        ? Object.fromEntries(
+            Object.entries(pulled.settingsPatch).filter(([, v]) => v !== undefined)
+          )
+        : {}),
+      id: 'workshop_settings',
+      updatedAt: new Date().toISOString(),
+    };
+
+    await idbReplaceAllAtomic(this.mode, {
+      settings: [mergedSettings],
+      customers: pulled.customers,
+      materials: pulled.materials,
+      purchases: pulled.purchases,
+      stockAdjustments: pulled.stockAdjustments,
+      products: pulled.products,
+      recipes: pulled.recipes,
+      orders: pulled.orders,
+      payments: pulled.payments,
+      expenses: pulled.expenses,
+      costPresets: pulled.costPresets,
+      auditLogs: pulled.auditLogs,
+    });
   }
 }

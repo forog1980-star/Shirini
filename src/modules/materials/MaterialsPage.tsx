@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ClipboardCheck, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
-import { Material, MaterialPriceMethod, UnitType } from '../../types/domain.ts';
+import { Material, MaterialPriceMethod, StockAdjustmentType, UnitType } from '../../types/domain.ts';
 import {
   UNIT_LABELS_FA,
   convertUnitQuantity,
   d,
+  getCompatibleUnitsForMaterial,
   getMaterialUnitPriceRials,
   getUnitLabelFa,
 } from '../../lib/finance/index.ts';
@@ -16,10 +17,17 @@ import { Dialog, EmptyState } from '../../components/DataState.tsx';
 import { MoneyDisplay } from '../../components/MoneyDisplay.tsx';
 
 export const MaterialsPage: React.FC = () => {
-  const { materials, purchases, settings, repo, refresh, notify } = useWorkshop();
+  const { materials, purchases, stockAdjustments, settings, repo, refresh, notify } = useWorkshop();
 
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
+  const [showAdjHistory, setShowAdjHistory] = useState(false);
+  const [adjModalOpen, setAdjModalOpen] = useState(false);
+  const [adjMaterialId, setAdjMaterialId] = useState('');
+  const [adjType, setAdjType] = useState<StockAdjustmentType>(StockAdjustmentType.STOCKTAKE);
+  const [adjQuantity, setAdjQuantity] = useState('0');
+  const [adjUnit, setAdjUnit] = useState<UnitType>(UnitType.KG);
+  const [adjReason, setAdjReason] = useState('');
   const [selectedMaterialId, setSelectedMaterialId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Material | null>(null);
@@ -142,6 +150,49 @@ export const MaterialsPage: React.FC = () => {
     }
   };
 
+  const openAdjustmentModal = (mat?: Material, defaultType = StockAdjustmentType.STOCKTAKE) => {
+    const target = mat ?? materials[0];
+    if (!target) {
+      notify('ابتدا یک ماده اولیه ثبت کنید.', 'error');
+      return;
+    }
+    setAdjMaterialId(target.id);
+    setAdjType(defaultType);
+    setAdjUnit(target.primaryUnit);
+    setAdjQuantity(defaultType === StockAdjustmentType.STOCKTAKE ? target.currentStock : '0');
+    setAdjReason('');
+    setAdjModalOpen(true);
+  };
+
+  const handleSaveAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = sanitizeNumericInput(adjQuantity);
+    if (!cleaned) {
+      notify('مقدار را وارد کنید.', 'error');
+      return;
+    }
+    try {
+      await repo.recordStockAdjustment({
+        materialId: adjMaterialId,
+        type: adjType,
+        quantity: cleaned,
+        unit: adjUnit,
+        reason:
+          adjReason.trim() ||
+          (adjType === StockAdjustmentType.STOCKTAKE
+            ? 'شمارش انبارگردانی'
+            : adjType === StockAdjustmentType.WASTE
+            ? 'ضایعات دستی کارگاه'
+            : 'اصلاح دستی موجودی'),
+      });
+      await refresh();
+      setAdjModalOpen(false);
+      notify('تغییر موجودی با موفقیت ثبت و در تاریخچه ذخیره شد.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'خطا در ثبت اصلاح موجودی', 'error');
+    }
+  };
+
   const handleDelete = async (id: string) => {
     try {
       await repo.deleteMaterial(id);
@@ -182,15 +233,81 @@ export const MaterialsPage: React.FC = () => {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] transition-colors shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          افزودن ماده اولیه
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => openAdjustmentModal(undefined, StockAdjustmentType.STOCKTAKE)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xs border border-[#C89B3C] bg-[#FAF6F0] px-3 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8] transition-colors"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-[#B86B2B]" />
+            انبارگردانی / ضایعات
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdjHistory((v) => !v)}
+            className={`rounded-xs border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              showAdjHistory
+                ? 'border-[#3D2417] bg-[#EFE6D8] text-[#3D2417]'
+                : 'border-[#E5D9C8] bg-[#FFFDF9] text-[#5C4334]'
+            }`}
+          >
+            تاریخچه تغییرات ({formatNumberFa(stockAdjustments.length, 0)})
+          </button>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xs bg-[#3D2417] px-3 py-1.5 text-xs font-medium text-[#FFFDF9] hover:bg-[#523221] transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            افزودن ماده اولیه
+          </button>
+        </div>
       </div>
+
+      {showAdjHistory && (
+        <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3 space-y-2 text-xs">
+          <div className="font-bold text-[#3D2417]">تاریخچه انبارگردانی، ضایعات و کسر خودکار سفارش‌ها</div>
+          {stockAdjustments.length === 0 ? (
+            <p className="text-[#7C6556]">هنوز هیچ تعدیل، ضایعات یا کسر خودکاری ثبت نشده است.</p>
+          ) : (
+            <div className="divide-y divide-[#EFE6D8] max-h-60 overflow-y-auto">
+              {stockAdjustments.slice(0, 40).map((adj) => {
+                const mat = materials.find((m) => m.id === adj.materialId);
+                const lbl = mat ? getUnitLabelFa(mat.primaryUnit, mat.customUnitLabel) : '';
+                const deltaNum = d(adj.deltaPrimary);
+                const typeFa =
+                  adj.type === StockAdjustmentType.STOCKTAKE
+                    ? 'انبارگردانی'
+                    : adj.type === StockAdjustmentType.WASTE
+                    ? 'ضایعات دستی'
+                    : adj.type === StockAdjustmentType.ORDER_DELIVERY
+                    ? 'کسر تحویل سفارش'
+                    : adj.type === StockAdjustmentType.QUICK_SALE
+                    ? 'کسر فروش سریع'
+                    : 'اصلاح دستی';
+                return (
+                  <div key={adj.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#2A1810]">{mat?.name ?? 'ماده حذف‌شده'}</span>
+                      <span className="text-[#7C6556] mr-1.5">· {typeFa} · {formatJalaliDate(adj.date)}</span>
+                      {adj.reason && <div className="text-[#5C4334]">{adj.reason}</div>}
+                    </div>
+                    <div className="text-left shrink-0 tabular-nums">
+                      <span className={`font-bold ${deltaNum.lt(0) ? 'text-red-700' : 'text-emerald-800'}`}>
+                        {deltaNum.gt(0) ? '+' : ''}
+                        {formatNumberFa(adj.deltaPrimary, 2)} {lbl}
+                      </span>
+                      <div className="text-[10px] text-[#7C6556]">
+                        مانده: {formatNumberFa(adj.newStockPrimary, 2)} {lbl}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {filtered.length === 0 ? (
         <EmptyState
@@ -423,7 +540,23 @@ export const MaterialsPage: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex justify-start pt-2 border-t border-[#EFE6D8]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EFE6D8]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openAdjustmentModal(selectedMaterial, StockAdjustmentType.STOCKTAKE)}
+                    className="rounded-xs border border-[#C89B3C] bg-[#FAF6F0] px-2.5 py-1.5 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+                  >
+                    انبارگردانی سریع
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAdjustmentModal(selectedMaterial, StockAdjustmentType.WASTE)}
+                    className="rounded-xs border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100"
+                  >
+                    ثبت ضایعات دستی
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setSelectedMaterialId(null)}
@@ -615,6 +748,139 @@ export const MaterialsPage: React.FC = () => {
               className="rounded-xs bg-[#3D2417] px-4 py-2 text-xs font-medium text-[#FFFDF9]"
             >
               ذخیره ماده اولیه
+            </button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Quick Stocktake & Waste Adjustment Modal */}
+      <Dialog
+        open={adjModalOpen}
+        onClose={() => setAdjModalOpen(false)}
+        title="انبارگردانی سریع و ثبت ضایعات دستی"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={(e) => void handleSaveAdjustment(e)} className="space-y-3 text-xs">
+          <div className="space-y-1">
+            <label className="font-medium text-[#5C4334] block">ماده اولیه</label>
+            <select
+              value={adjMaterialId}
+              onChange={(e) => {
+                const next = materials.find((m) => m.id === e.target.value);
+                setAdjMaterialId(e.target.value);
+                if (next) {
+                  setAdjUnit(next.primaryUnit);
+                  if (adjType === StockAdjustmentType.STOCKTAKE) {
+                    setAdjQuantity(next.currentStock);
+                  }
+                }
+              }}
+              className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs"
+            >
+              {materials.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} (موجودی: {formatNumberFa(m.currentStock, 2)} {getUnitLabelFa(m.primaryUnit, m.customUnitLabel)})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { val: StockAdjustmentType.STOCKTAKE, label: 'شمارش واقعی' },
+              { val: StockAdjustmentType.WASTE, label: 'ضایعات دستی' },
+              { val: StockAdjustmentType.CORRECTION, label: 'اصلاح (+/-)' },
+            ].map((opt) => (
+              <button
+                key={opt.val}
+                type="button"
+                onClick={() => {
+                  setAdjType(opt.val);
+                  const mat = materials.find((m) => m.id === adjMaterialId);
+                  if (opt.val === StockAdjustmentType.STOCKTAKE && mat) {
+                    setAdjQuantity(mat.currentStock);
+                  } else {
+                    setAdjQuantity('0');
+                  }
+                }}
+                className={`rounded-xs border py-2 font-medium ${
+                  adjType === opt.val
+                    ? 'border-[#3D2417] bg-[#3D2417] text-white'
+                    : 'border-[#E5D9C8] bg-[#FAF6F0] text-[#3D2417]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <label className="font-medium text-[#5C4334] block">
+                {adjType === StockAdjustmentType.STOCKTAKE
+                  ? 'مقدار شمارش‌شده فعلی'
+                  : adjType === StockAdjustmentType.WASTE
+                  ? 'مقدار ضایعات'
+                  : 'مقدار تغییر (+/-)'}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={adjQuantity}
+                onChange={(e) => setAdjQuantity(e.target.value)}
+                className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-sm text-left tabular-nums"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium text-[#5C4334] block">واحد</label>
+              <select
+                value={adjUnit}
+                onChange={(e) => setAdjUnit(e.target.value as UnitType)}
+                className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs"
+              >
+                {(() => {
+                  const target = materials.find((m) => m.id === adjMaterialId);
+                  const units = target
+                    ? getCompatibleUnitsForMaterial(target)
+                    : [UnitType.KG, UnitType.G];
+                  return units.map((u) => (
+                    <option key={u} value={u}>
+                      {target ? getUnitLabelFa(u, target.customUnitLabel) : UNIT_LABELS_FA[u]}
+                    </option>
+                  ));
+                })()}
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-medium text-[#5C4334] block">علت / توضیح</label>
+            <input
+              type="text"
+              value={adjReason}
+              onChange={(e) => setAdjReason(e.target.value)}
+              placeholder={
+                adjType === StockAdjustmentType.WASTE
+                  ? 'مثلاً: خرابی در نگهداری یا سوختگی'
+                  : 'مثلاً: انبارگردانی هفتگی'
+              }
+              className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setAdjModalOpen(false)}
+              className="rounded-xs border border-[#E5D9C8] px-3.5 py-2 text-xs text-[#5C4334]"
+            >
+              انصراف
+            </button>
+            <button
+              type="submit"
+              className="rounded-xs bg-[#3D2417] px-4 py-2 text-xs font-medium text-[#FFFDF9]"
+            >
+              ثبت تغییر موجودی
             </button>
           </div>
         </form>

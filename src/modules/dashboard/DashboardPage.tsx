@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
-import { AlertTriangle, CheckCircle2, Clock, Plus, ShoppingBag, ShoppingCart } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, Clock, Plus, ShoppingBag, ShoppingCart, Zap } from 'lucide-react';
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
 import { OrderStatus, WorkspaceMode } from '../../types/domain.ts';
 import {
@@ -21,12 +21,20 @@ import {
   todayIsoDate,
 } from '../../lib/dates/jalali.ts';
 import { formatNumberFa, toPersianDigits } from '../../lib/numbers/persian.ts';
-import {
-  CostShareDonut,
-  SimpleBarChart,
-  WeeklyOrdersRechartsChart,
-} from '../../components/Charts.tsx';
+import { CostShareDonut, SimpleBarChart } from '../../components/Charts.tsx';
 import { MoneyDisplay } from '../../components/MoneyDisplay.tsx';
+
+const WeeklyOrdersRechartsChart = React.lazy(
+  () => import('../../components/WeeklyOrdersChart.tsx')
+);
+const QuickSaleModal = React.lazy(() =>
+  import('../../components/QuickSaleModal.tsx').then((m) => ({ default: m.QuickSaleModal }))
+);
+const DailyPrepSheetModal = React.lazy(() =>
+  import('../../components/DailyPrepSheetModal.tsx').then((m) => ({
+    default: m.DailyPrepSheetModal,
+  }))
+);
 
 export const DashboardPage: React.FC = () => {
   const {
@@ -45,6 +53,8 @@ export const DashboardPage: React.FC = () => {
   } = useWorkshop();
 
   const [salesGranularity, setSalesGranularity] = useState<'daily' | 'monthly'>('daily');
+  const [quickSaleOpen, setQuickSaleOpen] = useState(false);
+  const [prepSheetOpen, setPrepSheetOpen] = useState(false);
   const today = todayIsoDate();
 
   const metrics = useMemo(() => {
@@ -309,6 +319,33 @@ export const DashboardPage: React.FC = () => {
         >
           <Plus className="w-3.5 h-3.5 shrink-0 text-[#B86B2B]" />
           <span>انبار مواد اولیه</span>
+        </button>
+      </div>
+
+      {/* Quick Workshop Actions (Walk-in Sale, Daily Prep Sheet, Stocktake) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => setQuickSaleOpen(true)}
+          className="press-tile min-h-[40px] rounded-xs border border-[#C89B3C] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold text-[#3D2417] hover:bg-[#EFE6D8] flex items-center justify-center gap-2 whitespace-nowrap"
+        >
+          <Zap className="w-3.5 h-3.5 shrink-0 text-[#B86B2B]" />
+          <span>فروش سریع حضوری</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPrepSheetOpen(true)}
+          className="press-tile min-h-[40px] rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#3D2417] hover:bg-[#F3ECE1] flex items-center justify-center gap-2 whitespace-nowrap"
+        >
+          <ClipboardList className="w-3.5 h-3.5 shrink-0 text-[#B86B2B]" />
+          <span>لیست پخت روزانه</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveModule('materials')}
+          className="press-tile min-h-[40px] rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#3D2417] hover:bg-[#F3ECE1] flex items-center justify-center gap-2 whitespace-nowrap"
+        >
+          <span>انبارگردانی و ضایعات</span>
         </button>
       </div>
 
@@ -618,10 +655,18 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* 4. Recharts Weekly Orders Analysis */}
-      <WeeklyOrdersRechartsChart
-        data={weeklyOrdersSeries}
-        currencyDisplay={settings.currencyDisplay}
-      />
+      <React.Suspense
+        fallback={
+          <div className="h-64 rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-3.5 text-xs text-[#7C6556] flex items-center justify-center">
+            در حال بارگذاری نمودار هفتگی...
+          </div>
+        }
+      >
+        <WeeklyOrdersRechartsChart
+          data={weeklyOrdersSeries}
+          currencyDisplay={settings.currencyDisplay}
+        />
+      </React.Suspense>
 
       {/* 5. 3-Column Analytics Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 items-stretch">
@@ -757,6 +802,17 @@ export const DashboardPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {quickSaleOpen && (
+        <React.Suspense fallback={null}>
+          <QuickSaleModal open={quickSaleOpen} onClose={() => setQuickSaleOpen(false)} />
+        </React.Suspense>
+      )}
+      {prepSheetOpen && (
+        <React.Suspense fallback={null}>
+          <DailyPrepSheetModal open={prepSheetOpen} onClose={() => setPrepSheetOpen(false)} />
+        </React.Suspense>
+      )}
     </div>
   );
 };

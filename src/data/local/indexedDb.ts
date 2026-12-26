@@ -5,6 +5,7 @@ export const STORE_NAMES = [
   'customers',
   'materials',
   'purchases',
+  'stockAdjustments',
   'products',
   'recipes',
   'orders',
@@ -19,7 +20,7 @@ export type StoreName = (typeof STORE_NAMES)[number];
 export const REAL_DB_NAME = 'shiriniyar_real_v1';
 export const DEMO_DB_NAME = 'shiriniyar_demo_v1';
 
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export function getDbName(mode: WorkspaceMode): string {
   return mode === WorkspaceMode.DEMO ? DEMO_DB_NAME : REAL_DB_NAME;
@@ -176,6 +177,54 @@ export async function idbGetAll<T>(mode: WorkspaceMode, storeName: StoreName): P
       req.onerror = () => reject(req.error ?? new Error('خطا در خواندن اطلاعات'));
       tx.oncomplete = () => db.close();
       tx.onabort = () => db.close();
+    });
+  } finally {
+    endDemoOp(mode);
+  }
+}
+
+/**
+ * Reads all workshop stores in a single IndexedDB connection and a single readonly transaction,
+ * avoiding 11 concurrent openDb calls during startup on mobile devices.
+ */
+export async function idbGetAllStores(
+  mode: WorkspaceMode
+): Promise<Record<StoreName, unknown[]>> {
+  beginDemoOp(mode);
+  try {
+    if (!hasIndexedDb()) {
+      const dbName = getDbName(mode);
+      const out = {} as Record<StoreName, unknown[]>;
+      for (const storeName of STORE_NAMES) {
+        out[storeName] = Array.from(ensureMemoryStore(dbName, storeName).values());
+      }
+      return out;
+    }
+
+    const db = await openDb(mode);
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction([...STORE_NAMES], 'readonly');
+      const out = {} as Record<StoreName, unknown[]>;
+      for (const storeName of STORE_NAMES) {
+        out[storeName] = [];
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => {
+          out[storeName] = req.result ?? [];
+        };
+        req.onerror = () => reject(req.error ?? new Error(`خطا در خواندن ${storeName}`));
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve(out);
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error ?? new Error('خطا در بارگذاری یکجای اطلاعات'));
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(new Error('تراکنش خواندن اطلاعات متوقف شد.'));
+      };
     });
   } finally {
     endDemoOp(mode);

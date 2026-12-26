@@ -165,6 +165,27 @@ export interface MaterialPurchase {
   createdAt: string;
 }
 
+export enum StockAdjustmentType {
+  STOCKTAKE = 'STOCKTAKE',
+  WASTE = 'WASTE',
+  ORDER_DELIVERY = 'ORDER_DELIVERY',
+  QUICK_SALE = 'QUICK_SALE',
+  CORRECTION = 'CORRECTION',
+}
+
+export interface StockAdjustment {
+  id: string;
+  materialId: string;
+  date: string; // YYYY-MM-DD
+  type: StockAdjustmentType;
+  previousStockPrimary: string;
+  deltaPrimary: string; // Signed value in material primaryUnit
+  newStockPrimary: string;
+  reason: string;
+  relatedOrderId?: string;
+  createdAt: string;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -301,6 +322,13 @@ export interface Order {
   actualProductionCostRials?: string; // Optional post-production actual cost for variance & final profit
   cancellationReason?: string;
   cancelledAt?: string;
+  inventoryDeductedAt?: string;
+  inventoryDeductions?: Array<{
+    materialId: string;
+    materialName: string;
+    qtyPrimary: string;
+  }>;
+  isQuickSale?: boolean;
   history: OrderHistoryEntry[];
   createdAt: string;
   updatedAt: string;
@@ -386,6 +414,7 @@ export interface BackupPayload {
     customers: Customer[];
     materials: Material[];
     purchases: MaterialPurchase[];
+    stockAdjustments?: StockAdjustment[];
     products: Product[];
     recipes: Recipe[];
     orders: Order[];

@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile storing active workshop linkage for Google-authenticated staff.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "defaultWorkshopId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "updatedAt"]
+    },
+    "Workshop": {
+      "title": "Workshop",
+      "description": "Shared cloud workspace container for a SHIRINIYAR pastry workshop.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId", "createdAt", "updatedAt"]
+    },
+    "WorkshopMember": {
+      "title": "WorkshopMember",
+      "description": "Membership and RBAC record granting a Google-authenticated user access to a workshop.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["ADMIN", "CASHIER", "STAFF"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "WorkshopSettingsDoc": {
+      "title": "WorkshopSettingsDoc",
+      "description": "Non-secret workshop configuration synchronized across devices (excludes local password hashes and base64 logos).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "workshopName": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "address": { "type": "string", "maxLength": 400 },
+        "currencyDisplay": { "type": "string", "enum": ["RIAL", "TOMAN"] },
+        "defaultPricingMethod": { "type": "string", "enum": ["MARKUP", "MARGIN"] },
+        "defaultOverheadMethod": {
+          "type": "string",
+          "enum": ["FIXED_PER_ORDER", "PER_PRODUCTION_HOUR", "PER_UNIT_COUNT", "PERCENT_OF_DIRECT_COST"]
+        },
+        "defaultOverheadValue": { "type": "string", "maxLength": 40 },
+        "defaultMaterialPriceMethod": { "type": "string", "enum": ["WEIGHTED_AVERAGE", "LATEST_PRICE"] },
+        "priceRoundingStep": { "type": "string", "enum": ["NONE", "1000", "10000", "50000"] },
+        "defaultTargetMarkupPercent": { "type": "string", "maxLength": 40 },
+        "defaultTargetMarginPercent": { "type": "string", "maxLength": 40 },
+        "syncedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workshopName", "currencyDisplay", "syncedByUid", "updatedAt"]
+    },
+    "SyncedWorkshopEntity": {
+      "title": "SyncedWorkshopEntity",
+      "description": "Native Firestore envelope holding a synchronized SHIRINIYAR workshop domain entity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workshopId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entity": { "type": "object" },
+        "syncedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workshopId", "entity", "syncedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile containing email and default workshop reference."
+    },
+    "/workshops/{workshopId}": {
+      "schema": { "$ref": "#/entities/Workshop" },
+      "description": "Shared workshop workspace root owned by an admin Google user."
+    },
+    "/workshops/{workshopId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkshopMember" },
+      "description": "Workshop membership, role, and approval status controlling subcollection access."
+    },
+    "/workshops/{workshopId}/settings/{docId}": {
+      "schema": { "$ref": "#/entities/WorkshopSettingsDoc" },
+      "description": "Non-secret workshop configuration shared across staff devices."
+    },
+    "/workshops/{workshopId}/customers/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Workshop customer records (PII restricted to active workshop members)."
+    },
+    "/workshops/{workshopId}/materials/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Raw material master records and current inventory stock."
+    },
+    "/workshops/{workshopId}/purchases/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Raw material purchase history records."
+    },
+    "/workshops/{workshopId}/stockAdjustments/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Stocktake, waste, delivery deduction, and manual correction logs."
+    },
+    "/workshops/{workshopId}/products/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Internal workshop product catalog records."
+    },
+    "/workshops/{workshopId}/recipes/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Versioned product recipes linked to materials."
+    },
+    "/workshops/{workshopId}/orders/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Customer orders and quick walk-in sales with immutable financial snapshots."
+    },
+    "/workshops/{workshopId}/payments/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Order payment, deposit, refund, and voided transaction records."
+    },
+    "/workshops/{workshopId}/expenses/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Workshop operating expenses."
+    },
+    "/workshops/{workshopId}/costPresets/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Reusable costing presets for labor and overhead."
+    },
+    "/workshops/{workshopId}/auditLogs/{docId}": {
+      "schema": { "$ref": "#/entities/SyncedWorkshopEntity" },
+      "description": "Append-only operational audit trail for the workshop."
+    }
+  }
+}

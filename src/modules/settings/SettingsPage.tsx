@@ -41,6 +41,10 @@ import { InstallSharePanel } from '../../components/PWAControls.tsx';
 import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
 import { Dialog } from '../../components/DataState.tsx';
 
+const CloudSyncCard = React.lazy(() =>
+  import('../../components/CloudSyncCard.tsx').then((m) => ({ default: m.CloudSyncCard }))
+);
+
 export const SettingsPage: React.FC = () => {
   const {
     settings,
@@ -734,6 +738,17 @@ export const SettingsPage: React.FC = () => {
           هنگام صدور فایل پشتیبان، کلید یکتای Checksum ثبت می‌شود و هنگام بازیابی، ابتدا ساختار و مطابقت Checksum فایل بررسی شده و سپس کل اطلاعات در یک تراکنش اتمیک جایگزین می‌گردند.
         </p>
       </div>
+
+      {/* Multi-Device Cloud Sync (Firebase Firestore) */}
+      <React.Suspense
+        fallback={
+          <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-4 text-xs text-[#7C6556]">
+            در حال بارگذاری بخش همگام‌سازی ابری...
+          </div>
+        }
+      >
+        <CloudSyncCard />
+      </React.Suspense>
 
       {/* Install on Mobile/Desktop & Share Link (hidden once installed on device) */}
       {!isInstalled && (

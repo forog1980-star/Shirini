@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveUserSession,
   AppModuleId,
@@ -12,13 +12,13 @@ import {
   Payment,
   Product,
   Recipe,
+  StockAdjustment,
   UserRole,
   WorkshopExpense,
   WorkshopSettings,
   WorkspaceMode,
 } from '../types/domain.ts';
 import { WorkshopRepository, createDefaultSettings } from '../data/repositories/workshopRepository.ts';
-import { ensureDemoDataSeeded } from '../models/seedDemoData.ts';
 import { hashPassword, verifyPassword } from '../services/authService.ts';
 import {
   DEFAULT_ADMIN_PASSWORD,
@@ -74,6 +74,7 @@ interface WorkshopContextValue {
   customers: Customer[];
   materials: Material[];
   purchases: MaterialPurchase[];
+  stockAdjustments: StockAdjustment[];
   products: Product[];
   recipes: Recipe[];
   orders: Order[];
@@ -247,6 +248,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [purchases, setPurchases] = useState<MaterialPurchase[]>([]);
+  const [stockAdjustments, setStockAdjustments] = useState<StockAdjustment[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -270,19 +272,30 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, 4500);
   }, []);
 
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
+  const loadedFullModeRef = useRef<WorkspaceMode | null>(null);
+
   const loadWorkspaceData = useCallback(
-    async (targetMode: WorkspaceMode) => {
+    async (targetMode: WorkspaceMode, options?: { settingsOnly?: boolean }) => {
       setLoading(true);
       try {
+        const targetRepo = new WorkshopRepository(targetMode);
+        if (options?.settingsOnly) {
+          const settingsOnly = await targetRepo.loadSettingsOnly();
+          setSettings(settingsOnly);
+          return;
+        }
         if (targetMode === WorkspaceMode.DEMO) {
+          const { ensureDemoDataSeeded } = await import('../models/seedDemoData.ts');
           await ensureDemoDataSeeded();
         }
-        const targetRepo = new WorkshopRepository(targetMode);
         const all = await targetRepo.loadAll();
         setSettings(all.settings);
         setCustomers(all.customers);
         setMaterials(all.materials);
         setPurchases(all.purchases);
+        setStockAdjustments(all.stockAdjustments);
         setProducts(all.products);
         setRecipes(all.recipes);
         setOrders(all.orders);
@@ -290,6 +303,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setExpenses(all.expenses);
         setCostPresets(all.costPresets);
         setAuditLogs(all.auditLogs);
+        loadedFullModeRef.current = targetMode;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'خطا در بارگذاری اطلاعات کارگاه', 'error');
       } finally {
@@ -300,7 +314,9 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   useEffect(() => {
-    void loadWorkspaceData(mode);
+    const shouldLoadSettingsOnly =
+      mode === WorkspaceMode.REAL && !isAuthenticatedRef.current;
+    void loadWorkspaceData(mode, { settingsOnly: shouldLoadSettingsOnly });
   }, [mode, loadWorkspaceData]);
 
   const refresh = useCallback(async () => {
@@ -464,6 +480,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setCustomers([]);
       setMaterials([]);
       setPurchases([]);
+      setStockAdjustments([]);
       setProducts([]);
       setRecipes([]);
       setOrders([]);
@@ -511,6 +528,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const logout = useCallback(() => {
     transitionLogoutStorage(sessionStorage);
+    loadedFullModeRef.current = null;
     setActiveUser(null);
     setIsAuthenticated(false);
     notify('سامانه قفل شد.', 'info');
@@ -552,6 +570,7 @@ export const WorkshopProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     customers,
     materials,
     purchases,
+    stockAdjustments,
     products,
     recipes,
     orders,

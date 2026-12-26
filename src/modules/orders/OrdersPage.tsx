@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Ban, CheckCircle2, CreditCard, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { Ban, CheckCircle2, ClipboardList, CreditCard, Plus, Printer, Search, Trash2, Zap } from 'lucide-react';
 import { useWorkshop } from '../../app/WorkshopContext.tsx';
 import {
   Order,
@@ -18,6 +18,15 @@ import { Dialog, EmptyState } from '../../components/DataState.tsx';
 import { JalaliDatePicker } from '../../components/JalaliDatePicker.tsx';
 import { MoneyDisplay } from '../../components/MoneyDisplay.tsx';
 import { MoneyInput } from '../../components/MoneyInput.tsx';
+
+const QuickSaleModal = React.lazy(() =>
+  import('../../components/QuickSaleModal.tsx').then((m) => ({ default: m.QuickSaleModal }))
+);
+const DailyPrepSheetModal = React.lazy(() =>
+  import('../../components/DailyPrepSheetModal.tsx').then((m) => ({
+    default: m.DailyPrepSheetModal,
+  }))
+);
 
 export const ORDER_STATUS_LABELS_FA: Record<OrderStatus, string> = {
   [OrderStatus.DRAFT]: 'پیش‌نویس',
@@ -58,6 +67,9 @@ export const OrdersPage: React.FC = () => {
   const [deliveryFeeRials, setDeliveryFeeRials] = useState('0');
   const [commissionRials, setCommissionRials] = useState('0');
   const [initialDepositRials, setInitialDepositRials] = useState('0');
+  const [showExtraOrderFields, setShowExtraOrderFields] = useState(false);
+  const [quickSaleOpen, setQuickSaleOpen] = useState(false);
+  const [prepSheetOpen, setPrepSheetOpen] = useState(false);
 
   // Detail / Invoice / Cancel / Payment Modals
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
@@ -223,9 +235,15 @@ export const OrdersPage: React.FC = () => {
 
   const handleStatusChange = async (orderId: string, nextStatus: OrderStatus) => {
     try {
-      await repo.updateOrderStatus(orderId, nextStatus);
+      const updated = await repo.updateOrderStatus(orderId, nextStatus);
       await refresh();
-      notify(`وضعیت سفارش به «${ORDER_STATUS_LABELS_FA[nextStatus]}» تغییر یافت.`);
+      if (nextStatus === OrderStatus.DELIVERED && updated.inventoryDeductions?.length) {
+        notify(
+          `سفارش تحویل شد و ${formatNumberFa(updated.inventoryDeductions.length, 0)} قلم ماده اولیه به‌صورت خودکار از انبار کسر گردید.`
+        );
+      } else {
+        notify(`وضعیت سفارش به «${ORDER_STATUS_LABELS_FA[nextStatus]}» تغییر یافت.`);
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'خطا در تغییر وضعیت', 'error');
     }
@@ -317,7 +335,23 @@ export const OrdersPage: React.FC = () => {
           </select>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPrepSheetOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+          >
+            <ClipboardList className="w-3.5 h-3.5 text-[#B86B2B]" />
+            لیست پخت روزانه
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickSaleOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xs border border-[#C89B3C] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold text-[#3D2417] hover:bg-[#EFE6D8]"
+          >
+            <Zap className="w-3.5 h-3.5 text-[#B86B2B]" />
+            فروش سریع
+          </button>
           <button
             type="button"
             onClick={openCreateOrder}
@@ -542,12 +576,6 @@ export const OrdersPage: React.FC = () => {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <MoneyInput label="تخفیف" valueRials={discountRials} onChangeRials={setDiscountRials} />
-            <MoneyInput label="هزینه ارسال" valueRials={deliveryFeeRials} onChangeRials={setDeliveryFeeRials} />
-            <MoneyInput label="کمیسیون فروش" valueRials={commissionRials} onChangeRials={setCommissionRials} />
-          </div>
-
           {!editingOrder && (
             <MoneyInput
               label="بیعانه دریافتی هنگام ثبت (اختیاری)"
@@ -556,15 +584,34 @@ export const OrdersPage: React.FC = () => {
             />
           )}
 
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-[#5C4334]">توضیحات سفارش</label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-sm"
-            />
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowExtraOrderFields((v) => !v)}
+            className="w-full rounded-xs border border-dashed border-[#C89B3C] bg-[#FAF6F0] px-3 py-2 text-xs font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+          >
+            {showExtraOrderFields
+              ? 'بستن جزئیات تکمیلی'
+              : 'جزئیات تکمیلی (تخفیف، هزینه ارسال، کمیسیون، توضیحات)'}
+          </button>
+
+          {showExtraOrderFields && (
+            <div className="space-y-3 rounded-xs border border-[#EFE6D8] bg-[#FAF6F0]/60 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <MoneyInput label="تخفیف" valueRials={discountRials} onChangeRials={setDiscountRials} />
+                <MoneyInput label="هزینه ارسال" valueRials={deliveryFeeRials} onChangeRials={setDeliveryFeeRials} />
+                <MoneyInput label="کمیسیون فروش" valueRials={commissionRials} onChangeRials={setCommissionRials} />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[#5C4334]">توضیحات سفارش</label>
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full rounded-xs border border-[#E5D9C8] bg-[#FFFDF9] px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="rounded-sm bg-[#FAF6F0] border border-[#E5D9C8] p-3 flex items-center justify-between text-sm">
             <span className="font-medium text-[#5C4334]">مبلغ نهایی قابل پرداخت سفارش:</span>
@@ -763,6 +810,15 @@ export const OrdersPage: React.FC = () => {
                     <Ban className="w-3.5 h-3.5" />
                     لغو سفارش
                   </button>
+                </div>
+              )}
+
+              {selectedOrder.inventoryDeductedAt && (
+                <div className="rounded-xs border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  موجودی مواد اولیه این سفارش در تاریخ {formatJalaliDateTime(selectedOrder.inventoryDeductedAt)} به‌صورت خودکار از انبار کسر شد
+                  {selectedOrder.inventoryDeductions?.length
+                    ? ` (${formatNumberFa(selectedOrder.inventoryDeductions.length, 0)} قلم).`
+                    : '.'}
                 </div>
               )}
 
@@ -1154,6 +1210,16 @@ export const OrdersPage: React.FC = () => {
           </div>
         );
       })()}
+      {quickSaleOpen && (
+        <React.Suspense fallback={null}>
+          <QuickSaleModal open={quickSaleOpen} onClose={() => setQuickSaleOpen(false)} />
+        </React.Suspense>
+      )}
+      {prepSheetOpen && (
+        <React.Suspense fallback={null}>
+          <DailyPrepSheetModal open={prepSheetOpen} onClose={() => setPrepSheetOpen(false)} />
+        </React.Suspense>
+      )}
     </div>
   );
 };

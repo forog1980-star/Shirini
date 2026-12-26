@@ -1,21 +1,56 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { WorkshopProvider, useWorkshop } from './app/WorkshopContext.tsx';
 import { AppShell } from './layouts/AppShell.tsx';
 import { AuthGate } from './modules/auth/AuthGate.tsx';
-import { DashboardPage } from './modules/dashboard/DashboardPage.tsx';
-import { OrdersPage } from './modules/orders/OrdersPage.tsx';
-import { CustomersPage } from './modules/customers/CustomersPage.tsx';
-import { ProductsPage } from './modules/products/ProductsPage.tsx';
-import { MaterialsPage } from './modules/materials/MaterialsPage.tsx';
-import { PurchasesPage } from './modules/purchases/PurchasesPage.tsx';
-import { CostingPage } from './modules/costing/CostingPage.tsx';
-import { PricingPage } from './modules/pricing/PricingPage.tsx';
-import { ExpensesPage } from './modules/expenses/ExpensesPage.tsx';
-import { PaymentsPage } from './modules/payments/PaymentsPage.tsx';
-import { ReportsPage } from './modules/reports/ReportsPage.tsx';
-import { SettingsPage } from './modules/settings/SettingsPage.tsx';
-import { AboutPage } from './modules/about/index.ts';
-import { GuidePage } from './modules/guide/index.ts';
+
+const DashboardPage = lazy(() =>
+  import('./modules/dashboard/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage }))
+);
+const OrdersPage = lazy(() =>
+  import('./modules/orders/OrdersPage.tsx').then((m) => ({ default: m.OrdersPage }))
+);
+const CustomersPage = lazy(() =>
+  import('./modules/customers/CustomersPage.tsx').then((m) => ({ default: m.CustomersPage }))
+);
+const ProductsPage = lazy(() =>
+  import('./modules/products/ProductsPage.tsx').then((m) => ({ default: m.ProductsPage }))
+);
+const MaterialsPage = lazy(() =>
+  import('./modules/materials/MaterialsPage.tsx').then((m) => ({ default: m.MaterialsPage }))
+);
+const PurchasesPage = lazy(() =>
+  import('./modules/purchases/PurchasesPage.tsx').then((m) => ({ default: m.PurchasesPage }))
+);
+const CostingPage = lazy(() =>
+  import('./modules/costing/CostingPage.tsx').then((m) => ({ default: m.CostingPage }))
+);
+const PricingPage = lazy(() =>
+  import('./modules/pricing/PricingPage.tsx').then((m) => ({ default: m.PricingPage }))
+);
+const ExpensesPage = lazy(() =>
+  import('./modules/expenses/ExpensesPage.tsx').then((m) => ({ default: m.ExpensesPage }))
+);
+const PaymentsPage = lazy(() =>
+  import('./modules/payments/PaymentsPage.tsx').then((m) => ({ default: m.PaymentsPage }))
+);
+const ReportsPage = lazy(() =>
+  import('./modules/reports/ReportsPage.tsx').then((m) => ({ default: m.ReportsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./modules/settings/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
+);
+const AboutPage = lazy(() =>
+  import('./modules/about/index.ts').then((m) => ({ default: m.AboutPage }))
+);
+const GuidePage = lazy(() =>
+  import('./modules/guide/index.ts').then((m) => ({ default: m.GuidePage }))
+);
+
+const ModuleLoadingFallback: React.FC = () => (
+  <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] p-6 text-center text-xs text-[#7C6556]">
+    در حال بارگذاری بخش...
+  </div>
+);
 
 const ModuleRouter: React.FC = () => {
   const { activeModule, setActiveModule, canAccess } = useWorkshop();
@@ -38,40 +73,58 @@ const ModuleRouter: React.FC = () => {
     );
   }
 
+  let content: React.ReactNode;
   switch (activeModule) {
     case 'dashboard':
-      return <DashboardPage />;
+      content = <DashboardPage />;
+      break;
     case 'orders':
-      return <OrdersPage />;
+      content = <OrdersPage />;
+      break;
     case 'customers':
-      return <CustomersPage />;
+      content = <CustomersPage />;
+      break;
     case 'products':
-      return <ProductsPage />;
+      content = <ProductsPage />;
+      break;
     case 'materials':
-      return <MaterialsPage />;
+      content = <MaterialsPage />;
+      break;
     case 'purchases':
-      return <PurchasesPage />;
+      content = <PurchasesPage />;
+      break;
     case 'costing':
-      return <CostingPage />;
+      content = <CostingPage />;
+      break;
     case 'pricing':
-      return <PricingPage />;
+      content = <PricingPage />;
+      break;
     case 'expenses':
-      return <ExpensesPage />;
+      content = <ExpensesPage />;
+      break;
     case 'payments':
-      return <PaymentsPage />;
+      content = <PaymentsPage />;
+      break;
     case 'reports':
-      return <ReportsPage />;
+      content = <ReportsPage />;
+      break;
     case 'exports':
-      return <ReportsPage initialSection="excel" />;
+      content = <ReportsPage initialSection="excel" />;
+      break;
     case 'settings':
-      return <SettingsPage />;
+      content = <SettingsPage />;
+      break;
     case 'guide':
-      return <GuidePage onNavigate={setActiveModule} />;
+      content = <GuidePage onNavigate={setActiveModule} />;
+      break;
     case 'about':
-      return <AboutPage />;
+      content = <AboutPage />;
+      break;
     default:
-      return <DashboardPage />;
+      content = <DashboardPage />;
   }
+
+  return <Suspense fallback={<ModuleLoadingFallback />}>{content}</Suspense>;
 };
 
 export default function App() {

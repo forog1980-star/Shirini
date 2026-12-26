@@ -15,7 +15,7 @@ import { MoneyDisplay } from '../../components/MoneyDisplay.tsx';
 import { MoneyInput } from '../../components/MoneyInput.tsx';
 
 export const ProductsPage: React.FC = () => {
-  const { products, recipes, materials, purchases, settings, repo, refresh, notify } = useWorkshop();
+  const { products, recipes, materials, purchases, settings, repo, refresh, notify, setActiveModule } = useWorkshop();
 
   const [search, setSearch] = useState('');
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -224,6 +224,33 @@ export const ProductsPage: React.FC = () => {
 
   return (
     <div className="space-y-3">
+      <div className="rounded-sm border border-[#E5D9C8] bg-[#FFFDF9] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-bold text-[#3D2417]">
+            محصولات و دستور ساخت (ابزار داخلی کارگاه)
+          </h2>
+          <p className="text-[11px] text-[#7C6556]">
+            این بخش مخصوص مدیریت داخلی فرمول ساخت، محاسبه مصرف مواد اولیه و پایه قیمت‌گذاری سفارش‌هاست.
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveModule('costing')}
+            className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+          >
+            بهای تمام‌شده
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveModule('pricing')}
+            className="rounded-xs border border-[#E5D9C8] bg-[#FAF6F0] px-2.5 py-1.5 text-[11px] font-medium text-[#3D2417] hover:bg-[#EFE6D8]"
+          >
+            قیمت‌گذاری
+          </button>
+        </div>
+      </div>
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="relative flex-1 max-w-sm">
           <Search className="w-4 h-4 text-[#7C6556] absolute right-3 top-1/2 -translate-y-1/2" />
